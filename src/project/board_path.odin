@@ -36,7 +36,7 @@ board_path :: proc(
 	if !dir.exists && use != .Create do return "", fmt.tprintf("board not found: %s", selector)
 	if !storage.within(cfg.boards, dir.path) do return "", fmt.tprintf("board directory changed: %s", selector)
 	path = storage.child(dir.path, os.base(path))
-	info, err := os.lstat(path, context.temp_allocator)
+	info, err := storage.path_info_no_follow(path)
 	if err != nil && err != .Not_Exist {
 		return "", fmt.tprintf("%s: %s", selector, os.error_string(err))
 	}
@@ -92,7 +92,7 @@ board_directory :: proc(
 	dir.path = cfg.tasks
 	missing := false
 	for {
-		info, err := os.lstat(dir.path, context.temp_allocator)
+		info, err := storage.path_info_no_follow(dir.path)
 		dir.exists, dir.info = err == nil, info
 		if err != nil && err != .Not_Exist {
 			return dir, fmt.tprintf("cannot scan %s: %s", dir.path, os.error_string(err))
