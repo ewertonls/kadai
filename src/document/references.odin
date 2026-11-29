@@ -35,13 +35,25 @@ reference_locations :: proc(
 			},
 		) or_return
 	}
-	if seq := yaml.lookup(&doc.root, "depends_on"); seq != nil && seq.kind == .Sequence {
+	sequence_references(doc, "depends_on", &refs) or_return
+	return
+}
+
+@(private)
+sequence_references :: proc(
+	doc: ^Markdown_Document,
+	field: string,
+	refs: ^[dynamic]Task_Reference,
+) -> (
+	err: runtime.Allocator_Error,
+) {
+	if seq := yaml.lookup(&doc.root, field); seq != nil && seq.kind == .Sequence {
 		for &node in seq.items {
 			if node.kind == .Null || node.kind == .Mapping || node.kind == .Sequence || !task.valid_id(node.text) do continue
 			_ = append(
-				&refs,
+				refs,
 				Task_Reference {
-					"depends_on",
+					field,
 					node.text,
 					markdown_location(doc.parts.header, node.location),
 				},
@@ -51,16 +63,13 @@ reference_locations :: proc(
 	return
 }
 
-board_task_locations :: proc(
+board_task_references :: proc(
 	doc: ^Board_Document,
 ) -> (
-	locations: []yaml.Location,
+	refs: [dynamic]Task_Reference,
 	err: runtime.Allocator_Error,
 ) {
-	if len(doc.fields.tasks) == 0 do return
-	// The decoded IDs correspond one-to-one with the items in the verified sequence.
-	node := yaml.lookup(&doc.root, "tasks")
-	locations = make([]yaml.Location, len(node.items), context.temp_allocator) or_return
-	for item, i in node.items do locations[i] = markdown_location(doc.parts.header, item.location)
+	context.allocator = context.temp_allocator
+	if doc.fields.schema_version.digits == "1" do sequence_references(doc, "tasks", &refs) or_return
 	return
 }

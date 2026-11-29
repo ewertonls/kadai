@@ -6,8 +6,8 @@ import "kadai:identity"
 import "kadai:project"
 import "kadai:storage"
 
-// The planner runs under writer coordination. Task writers get an index and
-// ID history. Board writers can read the task inventory when resolving IDs.
+// The planner runs under writer coordination. Writers that scan tasks get the
+// current index and record observed IDs before publishing changes.
 Plan_Changes :: proc(view: ^Collection, data: rawptr) -> ([]storage.Change, string)
 
 @(private)
@@ -29,8 +29,8 @@ mutate_collection :: proc(
 	plan: Plan_Changes,
 	data: rawptr = nil,
 	limits := project.DEFAULT_SCAN_LIMITS,
-	boards_only := false,
-	prepare_scan: proc(view: ^Collection, data: rawptr) -> (project.Scan_Usage, string) = nil,
+	scan_tasks := true,
+	prepare: proc(view: ^Collection, data: rawptr) -> (project.Scan_Usage, string) = nil,
 ) -> (
 	operation, issue: string,
 ) {
@@ -46,13 +46,13 @@ mutate_collection :: proc(
 	root := view.config.tasks
 	if issue = storage.check_pending(&w, root, limits.entries); issue != "" do return
 	if e = storage.lock_collection(&w, root); e != nil do return "", os.error_string(e)
-	if !boards_only {
-		// Include documents read during preparation in the task scan's budget.
-		usage: project.Scan_Usage
-		if prepare_scan != nil {
-			usage, issue = prepare_scan(&view, data)
-			if issue != "" do return
-		}
+	// Include documents read during preparation in the task scan's budget.
+	usage: project.Scan_Usage
+	if prepare != nil {
+		usage, issue = prepare(&view, data)
+		if issue != "" do return
+	}
+	if scan_tasks {
 		view.index = project.build_index(
 			project.scan(view.config, limits, &view.glob_budget, prior_usage = usage),
 		)
@@ -101,7 +101,7 @@ mutate_collection :: proc(
 		&w,
 		changes,
 		journal_limits(limits),
-		nil if boards_only else record_ids,
+		record_ids if scan_tasks else nil,
 		&view.history,
 		started,
 		preparation_failed,

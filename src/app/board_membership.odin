@@ -19,6 +19,8 @@ Board_Membership_Edit :: struct {
 	selector, id, anchor: string,
 	action              : Board_Membership_Action,
 	after               : bool,
+	board               : document.Board_Document,
+	version             : string,
 }
 
 change_board_membership :: proc(
@@ -41,7 +43,8 @@ change_board_membership :: proc(
 		plan_board_membership,
 		&edit,
 		limits,
-		boards_only = true,
+		scan_tasks = !remove,
+		prepare = read_board_membership,
 	)
 }
 
@@ -54,42 +57,56 @@ reorder_board_card :: proc(
 ) -> (
 	operation, issue: string,
 ) {
-	edit := Board_Membership_Edit{selector, id, anchor, .Reorder, after}
+	edit := Board_Membership_Edit {
+		selector = selector,
+		id       = id,
+		anchor   = anchor,
+		action   = .Reorder,
+		after    = after,
+	}
 	return mutate_collection(
 		cwd,
 		options,
 		plan_board_membership,
 		&edit,
 		limits,
-		boards_only = true,
+		scan_tasks = false,
+		prepare = read_board_membership,
 	)
+}
+
+@(private)
+read_board_membership :: proc(view: ^Collection, data: rawptr) -> (project.Scan_Usage, string) {
+	edit := (^Board_Membership_Edit)(data)
+	if !task.valid_id(edit.id) do return {}, fmt.tprintf("invalid task ID: %q", edit.id)
+	board, version, issue := read_board(view.config, edit.selector, view.limits, mutation = true)
+	if issue != "" do return {}, issue
+	if edit.action == .Add {
+		for ref in board.fields.tasks {
+			if strings.equal_fold(ref, edit.id) do return {}, fmt.tprintf("%s: duplicate_board_task %s", board.path, edit.id)
+		}
+	}
+	edit.board, edit.version = board, version
+	return board_scan_usage(&edit.board), ""
 }
 
 @(private)
 plan_board_membership :: proc(view: ^Collection, data: rawptr) -> ([]storage.Change, string) {
 	context.allocator = context.temp_allocator
 	edit := (^Board_Membership_Edit)(data)
-	if !task.valid_id(edit.id) do return nil, fmt.tprintf("invalid task ID: %q", edit.id)
-	cfg, limits := view.config, view.limits
-	board, version, issue := read_board(cfg, edit.selector, limits, mutation = true)
-	if issue != "" do return nil, issue
-
+	board := &edit.board
 	id := edit.id
 	if edit.action == .Add {
-		for ref in board.fields.tasks {
-			if strings.equal_fold(ref, id) do return nil, fmt.tprintf("%s: duplicate_board_task %s", board.path, id)
-		}
-		view.index = board_task_index(cfg, &board, limits, &view.glob_budget)
-		if !view.index.complete do return nil, view.index.problem
 		target, problem := unique_task(view, id)
 		if problem != "" do return nil, problem
 		id = target.fields.id
 	}
+	cfg, limits := view.config, view.limits
 	edited: string
 	err: document.Header_Edit_Error
 	if edit.action == .Reorder {
 		edited, err = document.plan_board_order(
-			&board,
+			board,
 			id,
 			edit.anchor,
 			edit.after,
@@ -98,7 +115,7 @@ plan_board_membership :: proc(view: ^Collection, data: rawptr) -> ([]storage.Cha
 		)
 	} else {
 		op := document.Sequence_Edit.Remove if edit.action == .Remove else .Append
-		edited, err = document.plan_board_membership(&board, op, id, cfg.vocabulary, limits.yaml)
+		edited, err = document.plan_board_membership(board, op, id, cfg.vocabulary, limits.yaml)
 	}
 	if problem := patch_issue(err); problem != "" do return nil, problem
 	if edited == "" do return nil, ""
@@ -112,7 +129,7 @@ plan_board_membership :: proc(view: ^Collection, data: rawptr) -> ([]storage.Cha
 			storage.child(cfg.boards, board.path),
 			storage.child(cfg.tasks, ""),
 		),
-		expected = version,
+		expected = edit.version,
 		data     = transmute([]byte)edited,
 	}
 	return changes, ""

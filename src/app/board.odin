@@ -66,7 +66,7 @@ get_board :: proc(
 	if issue != "" do return {}, issue
 	board, _, problem := read_board(cfg, path, limits)
 	if problem != "" do return {}, problem
-	index := board_task_index(cfg, &board, limits)
+	index := project.build_index(project.scan(cfg, limits, prior_usage = board_scan_usage(&board)))
 	if !index.complete do return {}, index.problem
 
 	context.allocator = context.temp_allocator
@@ -102,18 +102,6 @@ get_board :: proc(
 			unresolved = unresolved[:],
 		},
 		""
-}
-
-@(private)
-board_task_index :: proc(
-	cfg: project.Config,
-	board: ^document.Board_Document,
-	limits: Scan_Limits,
-	budget: ^project.Glob_Budget = nil,
-) -> project.Index {
-	return project.build_index(
-		project.scan(cfg, limits, budget, prior_usage = board_scan_usage(board)),
-	)
 }
 
 @(private)
@@ -199,7 +187,7 @@ create_board :: proc(
 	operation, issue: string,
 ) {
 	req := request
-	return mutate_collection(cwd, options, plan_create_board, &req, limits, boards_only = true)
+	return mutate_collection(cwd, options, plan_create_board, &req, limits, scan_tasks = false)
 }
 
 @(private)
@@ -215,15 +203,18 @@ plan_create_board :: proc(view: ^Collection, data: rawptr) -> ([]storage.Change,
 	columns := req.columns
 	if len(columns) == 0 do columns = {"todo", "in_progress", "blocked", "done", "canceled"}
 	column_bytes := 0
-	for column in columns {
+	for column, i in columns {
 		if !task.valid_status(column, view.config.vocabulary) do return nil, fmt.tprintf("unknown board column: %s", column)
-		if len(column) + 2 > l.yaml.bytes - column_bytes do return nil, "columns exceed yaml_document_bytes"
-		column_bytes += len(column) + 2
+		size := len(column) + 2 // Quotes around each slug.
+		if i > 0 do size += 2   // Comma and space.
+		if size > l.yaml.bytes - column_bytes do return nil, "columns exceed yaml_document_bytes"
+		column_bytes += size
 	}
-	slugs, join_err := strings.join(columns, ", ", context.temp_allocator)
+	// Status slugs contain only ASCII letters, digits, hyphens and underscores.
+	slugs, join_err := strings.join(columns, "\", \"", context.temp_allocator)
 	if join_err != nil do return nil, "cannot allocate board columns"
 	header := fmt.tprintf(
-		"---\nkadai: board\nschema_version: 1\ntitle: %q\ncolumns: [%s]\ntasks: []\n---\n",
+		"---\nkadai: board\nschema_version: 1\ntitle: %q\ncolumns: [\"%s\"]\ntasks: []\n---\n",
 		req.title,
 		slugs,
 	)
@@ -257,7 +248,7 @@ remove_board :: proc(
 	operation, issue: string,
 ) {
 	path := selector
-	return mutate_collection(cwd, options, plan_remove_board, &path, limits, boards_only = true)
+	return mutate_collection(cwd, options, plan_remove_board, &path, limits, scan_tasks = false)
 }
 
 @(private)

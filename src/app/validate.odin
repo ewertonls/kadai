@@ -46,14 +46,14 @@ board_findings :: proc(r: ^Validation, view: ^Collection) -> (err: runtime.Alloc
 			f.path = path
 			_ = append(&r.findings, f) or_return
 		}
-		for id, i in board.fields.tasks {
-			target, ok := resolve_reference(&view.index, id)
+		for ref in board.references {
+			target, ok := resolve_reference(&view.index, ref.id)
 			if !ok do return .Out_Of_Memory
 			f := Finding {
 				path      = path,
-				field     = "tasks",
-				target_id = id,
-				location  = board.task_locations[i],
+				field     = ref.field,
+				target_id = ref.id,
+				location  = ref.location,
 				related   = target.candidates,
 			}
 			switch target.status {

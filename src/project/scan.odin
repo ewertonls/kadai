@@ -210,14 +210,14 @@ read_candidate :: proc(
 	if issue != "" || !recognized do return issue
 
 	when Inventory_Type == Board_Inventory {
-		locations, location_err := document.board_task_locations(&doc)
-		if location_err != nil do return "cannot allocate board task locations"
+		refs, refs_err := document.board_task_references(&doc)
+		if refs_err != nil do return "cannot allocate board task references"
 		candidate := Board_Candidate {
-			path           = relative,
-			status         = doc.status,
-			fields         = doc.fields,
-			diagnostics    = doc.diagnostics[:],
-			task_locations = locations,
+			path        = relative,
+			status      = doc.status,
+			fields      = doc.fields,
+			diagnostics = doc.diagnostics[:],
+			references  = refs[:],
 		}
 		if _, add_err := append(&inv.candidates, candidate); add_err != nil do return "candidate allocation failed"
 		return ""

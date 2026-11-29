@@ -17,7 +17,7 @@ validate_reports_board_definitions_and_references_under_a_shared_budget :: proc(
 	boards_flag :: "--boards-root=planning"
 	board_path  :: "planning/releases/a.md"
 	broken_path :: "planning/releases/b.md"
-	board       :: "\uFEFF---\r\nkadai: board\r\ntitle: Release\r\ncolumns: [review, unknown]\r\ntasks: [t-001, T-Gone]\r\n---\r\n# Keep\r\n"
+	board       :: "\uFEFF---\r\nkadai: board\r\ntitle: Release\r\ncolumns: [review, unknown]\r\ntasks: [t-001, T-Gone, 'bad id']\r\n---\r\n# Keep\r\n"
 	broken      :: "---\nkadai: board\ncolumns: [\n---\n"
 	if !testing.expect(t, os.mkdir_all(storage.child(root, "tasks/planning/releases")) == nil) do return
 	for fixture in ([]struct {
@@ -34,7 +34,7 @@ validate_reports_board_definitions_and_references_under_a_shared_budget :: proc(
 	report := parse_result(t, checked.stdout).(json.Object)
 	testing.expect(t, report["scan_complete"].(bool))
 	findings := report["findings"].(json.Array)
-	if !testing.expect_value(t, len(findings), 3) do return
+	if !testing.expect_value(t, len(findings), 4) do return
 	column := findings[0].(json.Object)
 	testing.expect_value(t, column["path"].(string), board_path)
 	testing.expect_value(t, column["code"].(string), "invalid_board_column")
@@ -47,7 +47,8 @@ validate_reports_board_definitions_and_references_under_a_shared_budget :: proc(
 	loc := missing["location"].(json.Object)
 	testing.expect_value(t, loc["line"].(i64), 5)
 	testing.expect_value(t, loc["column"].(i64), 16)
-	syntax := findings[2].(json.Object)
+	testing.expect_value(t, findings[2].(json.Object)["code"].(string), "invalid_board_task_id")
+	syntax := findings[3].(json.Object)
 	testing.expect_value(t, syntax["path"].(string), broken_path)
 	testing.expect_value(t, syntax["code"].(string), "yaml_syntax")
 
@@ -59,7 +60,7 @@ validate_reports_board_definitions_and_references_under_a_shared_budget :: proc(
 	report = parse_result(t, partial.stdout).(json.Object)
 	testing.expect(t, !report["scan_complete"].(bool))
 	findings = report["findings"].(json.Array)
-	if testing.expect_value(t, len(findings), 3) {
+	if testing.expect_value(t, len(findings), 4) {
 		testing.expect_value(
 			t,
 			findings[0].(json.Object)["code"].(string),
@@ -84,7 +85,7 @@ board_commands_use_the_collection_journal_and_recorded_path :: proc(t: ^testing.
 	if !testing.expect(t, err == nil) do return
 	defer os.remove_all(root)
 	project := fmt.tprintf("--project=%s", root)
-	config :: "tasks: {root: work}\nboards: {root: releases}\nstatuses: {review: in_progress}\n"
+	config :: "tasks: {root: work}\nboards: {root: releases}\nstatuses: {review: in_progress, 'null': in_progress}\n"
 	if !testing.expect(t, os.write_entire_file(storage.child(root, ".kadai.yaml"), config) == nil) do return
 
 	list := invoke_cli(t, {"board", "list", project, "--json"})
@@ -107,7 +108,7 @@ board_commands_use_the_collection_journal_and_recorded_path :: proc(t: ^testing.
 			project,
 			"--column",
 			"review",
-			"--column=todo",
+			"--column=null",
 			"--stdin",
 		},
 		stdin = input,
@@ -125,13 +126,13 @@ board_commands_use_the_collection_journal_and_recorded_path :: proc(t: ^testing.
 	columns := board["columns"].(json.Array)
 	if !testing.expect_value(t, len(columns), 2) do return
 	testing.expect_value(t, columns[0].(string), "review")
-	testing.expect_value(t, columns[1].(string), "todo")
+	testing.expect_value(t, columns[1].(string), "null")
 	testing.expect_value(t, len(board["tasks"].(json.Array)), 0)
 	expect_workflow_body(t, board, body)
 	shown := invoke_cli(t, {"board", "show", selector, project})
 	testing.expect(t, strings.contains(shown.stdout, selector))
 	testing.expect(t, strings.contains(shown.stdout, "\nreview\n  (none)\n"))
-	testing.expect(t, strings.contains(shown.stdout, "\ntodo\n  (none)\n"))
+	testing.expect(t, strings.contains(shown.stdout, "\nnull\n  (none)\n"))
 
 	path := storage.child(root, "work/releases/" + selector)
 	draft := storage.child(root, "work/drafts/" + selector)
@@ -273,6 +274,38 @@ board_card_commands_use_the_task_id_and_change_only_the_selected_board :: proc(t
 		)
 		testing.expect(t, file_err == nil && string(contents) == f.source, f.path)
 	}
+}
+
+@(test)
+board_add_card_records_manually_created_ids_before_publishing :: proc(t: ^testing.T) {
+	root, err := os.mkdir_temp("", "kadai-board-history-", context.temp_allocator)
+	if !testing.expect(t, err == nil) do return
+	defer os.remove_all(root)
+	project := fmt.tprintf("--project=%s", root)
+	_ = invoke_cli(t, {"board", "create", "mvp.md", "MVP", project})
+	manual := storage.child(root, "tasks/manual.md")
+	source :: "---\nkadai: task\nid: 0001\ntitle: Original\nstatus: todo\n---\n"
+	if !testing.expect(t, os.write_entire_file(manual, source) == nil) do return
+
+	limited := invoke_cli(
+		t,
+		{"board", "add-card", "mvp.md", "0001", project, "--limit=markdown_candidates=1"},
+		1,
+	)
+	testing.expect(t, strings.contains(limited.stderr, "markdown_candidates"), limited.stderr)
+	_ = invoke_cli(
+		t,
+		{"board", "add-card", "mvp.md", "0001", project, "--limit=markdown_candidates=2"},
+	)
+	if !testing.expect(t, os.rename(manual, storage.child(root, "manual.md")) == nil) do return
+	replacement := invoke_cli(t, {"add", "Replacement", project, "--json"})
+	testing.expect_value(
+		t,
+		parse_result(t, replacement.stdout).(json.Object)["id"].(string),
+		"0002",
+	)
+	shown := invoke_cli(t, {"board", "show", "mvp.md", project})
+	testing.expect(t, strings.contains(shown.stdout, "0001 [missing]"), shown.stdout)
 }
 
 @(test)

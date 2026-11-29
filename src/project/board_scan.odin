@@ -5,11 +5,11 @@ import "kadai:document"
 import "kadai:yaml"
 
 Board_Candidate :: struct {
-	path          : string, // Relative to the effective board root, including .md.
-	status        : document.Decode_Status,
-	fields        : document.Board_Fields,
-	diagnostics   : []yaml.Diagnostic,
-	task_locations: []yaml.Location, // In fields.tasks order.
+	path       : string, // Relative to the effective board root, including .md.
+	status     : document.Decode_Status,
+	fields     : document.Board_Fields,
+	diagnostics: []yaml.Diagnostic,
+	references : []document.Task_Reference,
 }
 
 Board_Inventory :: struct {

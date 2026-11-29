@@ -29,7 +29,7 @@ move_board_card :: proc(
 		plan_board_move,
 		&edit,
 		limits,
-		prepare_scan = check_board_move,
+		prepare = check_board_move,
 	)
 }
 

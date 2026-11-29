@@ -2,7 +2,7 @@
 
 Local-first, Markdown-native task and issue tracking for developers and AI agents.
 
-> **Status:** Early development. The CLI supports task creation, activity logs, metadata edits, moves, removal, recovery, hierarchy, dependencies and read-only validation. Queries and mutations support [versioned JSON output](docs/development/cli.md#json-output-v1) with `--json`.
+> **Status:** Early development. The CLI supports task creation, activity logs, metadata edits, moves, removal, recovery, hierarchy, dependencies, manual Kanban boards and read-only validation. Queries and mutations support [versioned JSON output](docs/development/cli.md#json-output-v1) with `--json`.
 
 Kadai is meant to help you keep track of work inside a project without depending on GitHub Issues, GitLab, Jira, or a hosted service. Tasks live alongside your code and can be edited as plain text or managed through a CLI.
 
@@ -217,7 +217,7 @@ Use `kadai dep graph ID` to follow a chain of prerequisites, or `kadai dep graph
 
 The full implementation plan, task IDs, dependencies, and release criteria are in [ROADMAP.md](ROADMAP.md). Accepted specifications: [KAD-001: v0.1 scope](docs/specs/KAD-001-v0.1-scope.md), [KAD-002: task frontmatter v1](docs/specs/KAD-002-frontmatter-v1.md), and [KAD-003: project configuration v1](docs/specs/KAD-003-project-config-v1.md).
 
-The first milestone is a reliable **Odin CLI** for project-local Markdown tasks, hierarchy, dependencies, and validation. The **v0.1.x** CLI enhancements and explicit Markdown import are implemented. Optional manual Kanban boards are planned for v0.2 and agent workflow enhancements for v0.3. TUI and desktop are not planned for the current development cycle.
+The CLI implements the **v0.1** task workflow, the **v0.1.x** CLI enhancements and Markdown import, and the **v0.2** manual Kanban boards. The **v0.3** milestone focuses on agent workflows and CLI ergonomics.
 
 ## Contributing
 
