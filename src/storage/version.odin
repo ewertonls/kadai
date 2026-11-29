@@ -15,17 +15,41 @@ digest :: proc(data: []byte) -> string {
 }
 
 file_version :: proc(info: os.File_Info, data: []byte) -> string {
-	return fmt.tprintf("%d.%d.%s", info.device, info.inode, digest(data))
+	return version_from_digest(info, digest(data))
+}
+
+// The planner compares these versions within one invocation.
+@(private)
+version_from_digest :: proc(info: os.File_Info, checksum: string) -> string {
+	return fmt.tprintf("%d.%d.%s", info.device, info.inode, checksum)
+}
+
+@(private)
+journal_identity :: proc(
+	f: ^os.File,
+	info: os.File_Info,
+	version: Journal_Version,
+) -> (
+	id: string,
+	err: os.Error,
+) {
+	when ODIN_OS == .Darwin {
+		if version == .V3 {
+			uuid := volume_uuid(f) or_return
+			return fmt.tprintf("%s.%d", uuid, info.inode), nil
+		}
+	}
+	return fmt.tprintf("%d.%d", info.device, info.inode), nil
 }
 
 // Hash from the open descriptor in bounded chunks and restore its cursor.
 @(private)
-stream_version :: proc(
+stream_digest :: proc(
 	f: ^os.File,
 	info: os.File_Info,
 	limit: int,
 ) -> (
-	version: string,
+	checksum: string,
 	err: os.Error,
 ) {
 	if info.size < 0 || info.size > i64(limit) do return "", .Short_Buffer
@@ -46,11 +70,5 @@ stream_version :: proc(
 	if after.size != info.size || after.modification_time != info.modification_time do return "", .Invalid_File
 	sum: [32]byte
 	sha2.final(&ctx, sum[:])
-	return fmt.tprintf(
-			"%d.%d.%s",
-			info.device,
-			info.inode,
-			string(hex.encode(sum[:], context.temp_allocator)),
-		),
-		nil
+	return string(hex.encode(sum[:], context.temp_allocator)), nil
 }

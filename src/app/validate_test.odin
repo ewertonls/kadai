@@ -123,7 +123,7 @@ validate_checks_history_journals_and_snapshots_read_only :: proc(t: ^testing.T) 
 	state := storage.child(tmp, "tasks/.kadai")
 	journal := storage.child(storage.child(state, "recovery"), op)
 	plan, plan_err := os.read_entire_file(storage.child(journal, "plan"), context.temp_allocator)
-	header := "kadai-transaction-v2\n" if ODIN_OS == .Darwin else "kadai-transaction-v1\n"
+	header := "kadai-transaction-v3\n" if ODIN_OS == .Darwin else "kadai-transaction-v1\n"
 	if !testing.expect(t, plan_err == nil && strings.has_prefix(string(plan), header)) do return
 	receipt, read_err := os.read_entire_file(
 		storage.child(journal, "committed"),

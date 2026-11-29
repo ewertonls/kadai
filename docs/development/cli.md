@@ -235,8 +235,8 @@ is a usage error. Recovery verifies recorded state before modifying files. Missi
 authorization for import, deletion or recovery exits with code 2 before opening the project.
 
 When several macOS applications use the same collection, upgrade the Kadai
-binary used by each one. The updated CLI can validate and recover both v1
-and v2 journals. Earlier binaries can read only v1 journals.
+binary used by each one. New macOS journals use v3 and identify the volume by
+its persistent UUID so validation and recovery continue to work after a reboot.
 
 ### Cleaning recovery history
 

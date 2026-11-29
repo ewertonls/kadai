@@ -125,7 +125,7 @@ append_metadata_attributes :: proc(
 	for key in names {
 		when ODIN_OS == .Darwin {
 			// The OS may retain the creating application's mark on a new inode.
-			if version == .V2 && key == "com.apple.provenance" do continue
+			if version != .V1 && key == "com.apple.provenance" do continue
 		}
 		value := attribute(fd, key) or_return
 		fmt.sbprintf(b, "%d:%s%s", len(key), key, digest(value))

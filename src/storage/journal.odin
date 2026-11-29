@@ -23,8 +23,9 @@ DEFAULT_JOURNAL_LIMITS :: Journal_Limits {
 Journal_Version         :: enum {
 	V1,
 	V2,
+	V3,
 }
-CURRENT_JOURNAL_VERSION :: Journal_Version.V2 when ODIN_OS == .Darwin else Journal_Version.V1
+CURRENT_JOURNAL_VERSION :: Journal_Version.V3 when ODIN_OS == .Darwin else Journal_Version.V1
 
 Transaction   :: struct {
 	id     : string,
@@ -63,8 +64,12 @@ BOARD_REPLACE_RECORD :: 7
 @(private)
 manifest :: proc(steps: []Step, limit: int, version := CURRENT_JOURNAL_VERSION) -> (string, bool) {
 	b := strings.builder_make(context.temp_allocator)
-	header := "kadai-transaction-v1\n" if version == .V1 else "kadai-transaction-v2\n"
-	strings.write_string(&b, header)
+	headers := [Journal_Version]string {
+		.V1 = "kadai-transaction-v1\n",
+		.V2 = "kadai-transaction-v2\n",
+		.V3 = "kadai-transaction-v3\n",
+	}
+	strings.write_string(&b, headers[version])
 	for s in steps {
 		kind := int(s.kind)
 		if s.board {
@@ -108,13 +113,15 @@ fits_plan :: proc(count: int, l: Journal_Limits) -> bool {
 }
 
 @(private)
-file_stamp :: proc(s: string) -> bool {
+file_stamp :: proc(s: string, version: Journal_Version) -> bool {
 	parts := strings.split_n(s, ".", 4, context.temp_allocator)
 	if len(parts) != 3 ||
 	   parts[0] == "" ||
 	   parts[1] == "" ||
-	   strings.trim_left(parts[0], "0123456789") != "" ||
 	   strings.trim_left(parts[1], "0123456789") != "" {return false}
+	if version == .V3 {
+		if len(parts[0]) != 32 || strings.trim_left(parts[0], "0123456789abcdef") != "" do return false
+	} else if strings.trim_left(parts[0], "0123456789") != "" {return false}
 	hashes := parts[2]
 	return(
 		len(hashes) == 129 &&
@@ -125,10 +132,15 @@ file_stamp :: proc(s: string) -> bool {
 }
 
 @(private)
-valid_stamps :: proc(s: Step) -> bool {
+valid_stamps :: proc(s: Step, version: Journal_Version) -> bool {
 	switch s.kind {
 	case .Create:
-		return s.before == "-" && s.backup == "-" && s.restored == "-" && file_stamp(s.after)
+		return(
+			s.before == "-" &&
+			s.backup == "-" &&
+			s.restored == "-" &&
+			file_stamp(s.after, version) \
+		)
 	case .Move_Directory:
 		valid_backup :=
 			hex_digest(s.backup) ||
@@ -138,10 +150,10 @@ valid_stamps :: proc(s: Step) -> bool {
 				hex_digest(s.backup[65:])
 		return hex_digest(s.before) && s.before == s.after && valid_backup && s.restored == "-"
 	case .Replace, .Delete, .Move:
-		if !file_stamp(s.before) || !file_stamp(s.backup) || payload_signature(s.before) != payload_signature(s.backup) do return false
+		if !file_stamp(s.before, version) || !file_stamp(s.backup, version) || payload_signature(s.before) != payload_signature(s.backup) do return false
 		if s.kind == .Move do return s.after == s.before && s.restored == "-"
-		if !file_stamp(s.restored) || payload_signature(s.before) != payload_signature(s.restored) do return false
-		return s.after == "-" if s.kind == .Delete else file_stamp(s.after)
+		if !file_stamp(s.restored, version) || payload_signature(s.before) != payload_signature(s.restored) do return false
+		return s.after == "-" if s.kind == .Delete else file_stamp(s.after, version)
 	}
 	unreachable()
 }
@@ -156,6 +168,8 @@ parse_manifest :: proc(src: string, l: Journal_Limits) -> ([]Step, Journal_Versi
 		version = .V1
 	case "kadai-transaction-v2":
 		version = .V2
+	case "kadai-transaction-v3":
+		when ODIN_OS == .Darwin {version = .V3} else {return nil, {}, false}
 	case:
 		return nil, {}, false
 	}
@@ -182,7 +196,7 @@ parse_manifest :: proc(src: string, l: Journal_Limits) -> ([]Step, Journal_Versi
 		case:
 			s.kind = Change_Kind(kind)
 		}
-		if !valid_stamps(s) do return nil, {}, false
+		if !valid_stamps(s, version) do return nil, {}, false
 		directory := s.kind == .Move_Directory
 		path, ok := decode_path(v[1], directory)
 		dest, valid := decode_path(v[2], directory)
@@ -343,12 +357,17 @@ preflight :: proc(root: string, changes: []Change, l: Journal_Limits) -> string 
 			if e != nil do return os.error_string(e)
 			{
 				defer close_dir(&dir)
-				state, err := entry_state(&dir, os.base(path), l.source)
+				observed: string
+				state, err := entry_state(
+					&dir,
+					os.base(path),
+					l.source,
+					decision_version = &observed,
+				)
 				if err != nil do return os.error_string(err)
 				if missing {
 					if state != "-" do return fmt.tprintf("occupied destination: %s", path)
-				} else if c.expected == "" ||
-				   !strings.has_prefix(state, fmt.tprintf("%s:", c.expected)) {
+				} else if c.expected == "" || observed != c.expected {
 					return fmt.tprintf("source conflict: %s", path)
 				}
 			}

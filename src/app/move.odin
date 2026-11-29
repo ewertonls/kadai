@@ -37,14 +37,13 @@ plan_move :: proc(view: ^Collection, data: rawptr) -> ([]storage.Change, string)
 	if err != nil do return nil, fmt.tprintf("%s: cannot verify directory (%s)", src, os.error_string(err))
 	versions := make(map[string]string, len(tree.entries), context.temp_allocator)
 	for entry in tree.entries {
-		if !entry.directory {versions[entry.path] = entry.version}
+		if !entry.directory {versions[entry.path] = entry.decision_version}
 	}
 	prefix := storage.child(src, "")
 	for &candidate in view.index.candidates {
 		if !strings.has_prefix(candidate.path, prefix) do continue
 		if _, problem := unique_task(view, candidate.fields.id); problem != "" do return nil, problem
-		state := versions[candidate.path[len(prefix):]]
-		if !strings.has_prefix(state, fmt.tprintf("%s:", candidate.version)) do return nil, "directory changed during scan"
+		if versions[candidate.path[len(prefix):]] != candidate.version do return nil, "directory changed during scan"
 	}
 	ch[0] = {
 		kind        = .Move_Directory,
