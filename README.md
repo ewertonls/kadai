@@ -74,7 +74,8 @@ my-project/
     │   └── textkit/
     │       └── T-003-highlighting.md
     ├── graph/
-    │   └── T-005-graph-view.md
+    │   ├── T-005-graph-view.md
+    │   └── T-008-graph-navigation.md
     └── boards/
         ├── mvp.md
         └── editor-refactor.md
@@ -122,30 +123,47 @@ The `parent` field links a task to its logical parent. In the example above, `de
 
 ### Board example
 
-This is an illustrative proposal, not the final v0.2 board schema (KAD-056).
+The v0.2 board format uses a Markdown file under the configured board directory. This example is `tasks/boards/mvp.md` with the default roots and assumes `.kadai.yaml` declares `statuses: {review: in_progress}`. [Board document v1](docs/specs/KAD-056-board-document-v1.md)
 
 ```markdown
 ---
-type: board
-title: MVP
-mode: manual
+kadai: board
+schema_version: 1
+title: Entrega do MVP
 columns:
   - todo
   - in_progress
-  - blocked
+  - review
   - done
 tasks:
+  - T-005
   - T-001
   - T-003
-  - T-005
+  - T-008
 ---
 
-# MVP
+# Entrega do MVP
 
-Selected tasks for this milestone.
+Seleção de tarefas para a primeira entrega ao time de edição.
 ```
 
-A board references tasks by ID. It does not own or duplicate their status: moving a card to another column updates the task's frontmatter. Removing a task from a board does not remove its Markdown file.
+Within the selected board directory, `mvp.md` identifies this board. `columns` orders the status columns. `tasks` selects the cards and gives their order across the board. `board show` displays each card using its task's current status, including after manual edits. A card with a valid status omitted from a board appears under **Sem coluna**. Removing a card preserves the task file and its membership in other boards.
+
+Use paths relative to `boards.root` with the board commands.
+
+```sh
+kadai board create releases/mvp.md "Entrega do MVP" --column todo --column in_progress --column done
+kadai board list
+kadai board add-card releases/mvp.md T-001
+kadai board add-card releases/mvp.md T-002
+kadai board reorder-card releases/mvp.md T-002 before T-001
+kadai board move-card releases/mvp.md T-001 in_progress
+kadai board show releases/mvp.md
+kadai board remove-card releases/mvp.md T-001
+kadai board remove releases/mvp.md --yes
+```
+
+`board create` starts with an empty task list. Use an existing task ID with `add-card`. `move-card` sets the task's status to the selected column's slug and preserves each board's order. Writes print an operation ID. To undo a write, pass that ID to `kadai recover rollback OPERATION --yes` using the same collection. When recovering a board file, use the same board root. [Board commands and options](docs/development/cli.md#managing-boards)
 
 Task frontmatter v1 is specified in [KAD-002](docs/specs/KAD-002-frontmatter-v1.md), and project configuration v1 is accepted in [KAD-003](docs/specs/KAD-003-project-config-v1.md). Generated IDs use collection-local, durable [reservation markers](docs/specs/KAD-004-task-identity-v1.md). Kadai-coordinated writes check for conflicts and keep recovery copies, but a non-cooperating external editor can still save during the final check/replacement interval.
 
@@ -193,7 +211,7 @@ Use `kadai parent add CHILD PARENT` to set a parent and `kadai parent remove CHI
 
 Use `kadai dep graph ID` to follow a chain of prerequisites, or `kadai dep graph ID dependents` to see which tasks depend on it. Each arrow runs from prerequisite to dependent.
 
-`kadai validate` checks the effective configuration, task files, relationships, used-ID history and recovery records. It reads existing state without creating files or making repairs. Validation exits with 1 for errors or incomplete checks and 0 for a clean result or warnings alone. Scripts can distinguish missing or ambiguous IDs, incomplete writes, and response failures using the [CLI exit codes](docs/development/cli.md#exit-codes-and-streams).
+`kadai validate` checks the effective configuration, task files, relationships, board definitions and card references, used-ID history and recovery records. It reads existing state without creating files or making repairs. Validation exits with 1 for errors or incomplete checks and 0 for a clean result or warnings alone. Scripts can distinguish missing or ambiguous IDs, incomplete writes, and response failures using the [CLI exit codes](docs/development/cli.md#exit-codes-and-streams).
 
 ## Roadmap
 

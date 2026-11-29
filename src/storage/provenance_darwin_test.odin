@@ -106,13 +106,13 @@ legacy_directory_move_resumes_and_verifies_archived_images :: proc(t: ^testing.T
 	tree, tree_err := inspect_tree(src, limits, &op, capture = true, version = .V1)
 	if !testing.expect(t, tree_err == nil, os.error_string(tree_err)) do return
 	step := Step {
-		.Move_Directory,
-		"from",
-		"to",
-		tree.version,
-		tree.version,
-		fmt.tprintf("%s.%s", tree.backup, tree.image_digest),
-		"-",
+		kind        = .Move_Directory,
+		path        = "from",
+		destination = "to",
+		before      = tree.version,
+		after       = tree.version,
+		backup      = fmt.tprintf("%s.%s", tree.backup, tree.image_digest),
+		restored    = "-",
 	}
 	plan, ok := manifest({step}, limits.record, .V1)
 	if !testing.expect(t, ok && strings.has_prefix(plan, "kadai-transaction-v1\n")) do return

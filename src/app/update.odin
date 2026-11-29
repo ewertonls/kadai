@@ -32,10 +32,22 @@ patch_issue :: proc(e: document.Header_Edit_Error) -> string {
 
 @(private)
 plan_update :: proc(view: ^Collection, data: rawptr) -> ([]storage.Change, string) {
-	context.allocator = context.temp_allocator
 	op := (^Update)(data)
 	item, issue := unique_task(view, op.id, diagnostic = true)
 	if issue != "" do return nil, issue
+	return plan_task_update(view, op, item)
+}
+
+@(private)
+plan_task_update :: proc(
+	view: ^Collection,
+	op: ^Update,
+	item: ^project.Candidate,
+) -> (
+	[]storage.Change,
+	string,
+) {
+	context.allocator = context.temp_allocator
 	if item.status != .Decoded && item.status != .Invalid_Fields do return nil, "unsupported task schema"
 	source, read_issue := read_versioned(view, item, mutation = true)
 	if read_issue != "" do return nil, read_issue

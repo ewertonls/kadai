@@ -47,6 +47,25 @@ prune_recovery :: proc(
 check_recovery_membership :: proc(effects: []storage.Recovery_Effect, data: rawptr) -> string {
 	context.allocator = context.temp_allocator
 	view := (^Collection)(data)
+	task_effects := false
+	for effect in effects {
+		if !effect.board {
+			task_effects = true
+			continue
+		}
+		if issue := project.board_journal_path(view.config, effect.path, .Recover); issue != "" do return issue
+		if effect.already_applied && effect.remove do continue
+		doc := document.decode_board(
+			effect.source,
+			view.config.vocabulary,
+			view.limits.source_bytes,
+			view.limits.yaml,
+			effect.path,
+		)
+		if issue := board_problem(&doc); issue != "" do return issue
+	}
+	if !task_effects do return ""
+
 	inv := project.scan(view.config, view.limits, &view.glob_budget)
 	if !inv.complete do return inv.problem
 	remaining := make(map[string]^project.Candidate, len(inv.candidates))
@@ -54,6 +73,7 @@ check_recovery_membership :: proc(effects: []storage.Recovery_Effect, data: rawp
 	removed, restored: map[string]bool
 	new_links: [dynamic]Recovered_Link
 	for effect in effects {
+		if effect.board do continue
 		item := remaining[effect.path]
 		if _, issue := project.task_path(view.config, effect.path, item == nil, shared_budget = &view.glob_budget); issue != "" do return issue
 		if effect.remove {
@@ -63,7 +83,7 @@ check_recovery_membership :: proc(effects: []storage.Recovery_Effect, data: rawp
 			continue
 		}
 		doc := document.decode_task(
-			string(effect.source),
+			effect.source,
 			view.config.vocabulary,
 			view.limits.source_bytes,
 			view.limits.yaml,

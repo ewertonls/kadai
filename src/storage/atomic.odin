@@ -17,12 +17,14 @@ Change      :: struct {
 	expected         : string, // Physical file identity and SHA-256 from the decision read.
 	data             : []byte,
 	members          : []Tree_Entry, // Directory membership captured by the planner.
+	board            : bool,
 }
 
 Step :: struct {
 	kind                           : Change_Kind,
 	path, destination              : string,
 	before, after, backup, restored: string,
+	board                          : bool,
 }
 
 @(private)
@@ -139,6 +141,7 @@ prepare_step :: proc(
 	if len(c.data) > limit do return {}, .Short_Buffer
 	step = {
 		kind        = c.kind,
+		board       = c.board,
 		path        = c.path,
 		destination = c.destination,
 		before      = "-",

@@ -28,6 +28,14 @@ All commands below accept the common project and resource options.
 | `import SOURCE.md --yes` | Copy one ordinary Markdown file into a new `todo` task and print its ID. Use `--title TITLE` to override the filename-derived title and `--path FILE` to choose an unused destination. |
 | `list` | Lists tasks matching `--status STATUS`, `--directory DIR`, `--tag TAG`, `--parent ID` and `--where EXPR`. Use `--sort KEY` and `--order asc\|desc` to select the row order. `--long` adds priority and due date to text output. |
 | `show ID` | Print the collection-relative path and original task source, or report diagnostic-only metadata. |
+| `board create PATH.md TITLE` | Create an empty board. Repeat `--column STATUS` in column order. Supply a body with `--body-file FILE` or `--stdin`. Prints an operation ID. |
+| `board list` | List valid boards by path. |
+| `board show PATH.md` | Show cards grouped by current task status. |
+| `board remove PATH.md --yes` | Delete the selected valid board and print an operation ID. |
+| `board add-card PATH.md ID` | Append an existing task to the selected board and print an operation ID. |
+| `board remove-card PATH.md ID` | Remove the stored reference from the selected board and print an operation ID. |
+| `board reorder-card PATH.md ID before\|after ANCHOR_ID` | Move a reference immediately before or after another reference in the board's `tasks` list. |
+| `board move-card PATH.md ID STATUS` | Change a member task's status to the selected column. `--force` permits completion with blocked or unresolved prerequisites. |
 | `log add ID [MESSAGE]` | Append one timestamped Markdown entry. Supply a message argument, `--stdin`, or `--body-file PATH`. |
 | `log list ID` | Print entries as Markdown in file order. An empty or absent log produces empty output. |
 | `set ID FIELD [VALUE ...]` | Fields: `title`, `status`, `priority`, `due`, `tags`. Scalars require exactly one value. Tags take zero or more values; zero clears the sequence. `--force` is accepted only for `status`. |
@@ -45,7 +53,7 @@ All commands below accept the common project and resource options.
 | `dep graph ID [prerequisites\|dependents]` | Show all reachable prerequisite edges (default), or follow dependents downstream. |
 | `tree` | No operands. Show the logical parent hierarchy. |
 | `ready [ID]` | Without an ID, list actionable ready tasks; with an ID, report `ready`, `blocked` or `unresolved`. |
-| `validate` | No operands. Read-only validation of config, tasks, relationships and internal state. |
+| `validate` | No operands. Read-only validation of config, tasks, relationships, boards and internal state. |
 | `recover resume [OPERATION] --yes` | Resume the pending operation or the selected operation. |
 | `recover rollback [OPERATION] --yes` | Roll back the pending operation or the selected operation. |
 | `recover prune [OPERATION ...] (--dry-run \| --yes) [--older-than DAYS]` | List or delete completed recovery archives for the selected collection. Defaults to 30 days. |
@@ -81,6 +89,67 @@ resulting task must both fit `task_source_bytes`.
 kadai import notes.md --yes
 kadai import ../drafts/release.md --project ./repo --yes --title "Review release" --path reviews/release.md
 ```
+
+### Managing boards
+
+Use a path relative to the effective `boards.root`, with `/` separators and the
+`.md` suffix. For example, `board show releases/mvp.md` opens
+`tasks/boards/releases/mvp.md` with the default roots. `--boards-root DIR`
+selects a different directory under the effective `tasks.root`.
+
+`board create` requires a vacant destination and can create its parent
+directories. It writes schema v1 and `tasks: []`. The default columns are
+`todo`, `in_progress`, `blocked`, `done` and `canceled` in that order. Supply
+`--column STATUS` for each desired column to set the full sequence explicitly.
+Both built-in and configured statuses are accepted. The body defaults to empty.
+
+`board list` lists valid boards in board-relative path order. `board show`
+reads the tasks in the effective collection on every invocation. It shows all
+declared columns in `columns` order, including empty ones. Cards follow their
+relative order in `tasks` and use each task's current exact status. When a task
+has a valid status omitted from the board, its card appears at the end under
+**Sem coluna**, with its actual status.
+
+Unresolved references appear after the groups with their resolution. The view
+continues to show resolvable cards. An invalid board or incomplete task
+inventory stops the command with a diagnostic. JSON output includes the original
+board source. [Board schema and discovery rules](../specs/KAD-056-board-document-v1.md)
+
+Board writes share the collection journal with task operations.
+Use `recover rollback OPERATION --yes` with the printed ID to undo a completed
+operation. Resume an interrupted operation with `recover resume --yes`.
+When recovering a board file, select the same `--boards-root` override if you
+used one. Recovery checks the original collection-relative path for eligibility
+under the effective board root. [Storage and recovery](storage.md#coordination-and-restart)
+
+#### Board cards
+
+`board add-card PATH.md ID` resolves a valid task in the effective collection
+and appends its stored ID spelling to `tasks`. The ID lookup and duplicate
+check are ASCII case-insensitive. A task can belong to several boards.
+
+`board remove-card PATH.md ID` matches the stored reference by the same ID
+comparison. It can remove a reference whose target is missing, invalid or
+ambiguous. The last removal leaves an empty `tasks` sequence.
+
+`board reorder-card PATH.md ID before|after ANCHOR_ID` moves one reference
+immediately next to another in the complete `tasks` list. Both IDs use the same
+case-insensitive comparison and must name distinct references in that list. A
+card already in that position produces no journal operation. In block lists,
+inline comments move with their items.
+
+Membership and order edits change only the selected board and preserve its
+Markdown body. Edits support simple block sequences and single-line flow
+sequences. If comment attachment or surrounding bytes cannot be preserved
+safely, the command reports an error.
+
+`board move-card PATH.md ID STATUS` requires a member that resolves to one valid
+task. The destination is an exact slug from `columns`. The command writes the
+task's status through the same transition rules as `status`, including the
+prerequisite check when entering the `done` category. `--force` can override
+that check. All boards show the updated status on the next read and retain their
+stored `tasks` order. The operation can be undone through task recovery.
+[Board document v1](../specs/KAD-056-board-document-v1.md#4-membership-order-and-status-edits)
 
 ### Task activity logs
 
@@ -143,8 +212,8 @@ standard input. A title-only `add` creates an empty body even with piped input.
 Only `edit` launches an editor and waits for it, so scripts using `edit` should
 select an editor that runs unattended.
 
-`remove ID --yes` deletes an unreferenced task. Inbound references block
-deletion unless the invocation also includes `--detach`. To review and apply
+`remove ID --yes` deletes the selected task. Incoming `parent` and `depends_on`
+references block deletion unless the invocation also includes `--detach`. To review and apply
 a specific set of edits from a script with `jq`, save the preview and use its
 `result.plan` token.
 
@@ -315,6 +384,14 @@ finding, followed by its severity, code and message. Related files and cycle
 edges appear on indented lines. The report names incomplete checks and gives
 error and warning counts when it finds issues.
 
+Validation checks board definitions beneath the effective `boards.root` and
+resolves their card references against the effective task collection. It
+reports malformed headers, unknown column statuses and unresolved references.
+Board finding paths are relative to `tasks.root`, and reference findings
+include the written task ID. Tasks and boards share the collection scan limits.
+A complete task index is required to diagnose missing board references.
+[Board diagnostics](../specs/KAD-056-board-document-v1.md#3-projection-and-diagnostics)
+
 ## JSON output v1
 
 Pass `--json` after any query or mutation command. Stdout carries one UTF-8 JSON
@@ -336,11 +413,14 @@ Consumers should look up object fields by name.
 | `log list` | Array of entries in file order, each with string fields `timestamp` and `content`. An empty or absent log returns `[]`. |
 | `add`, `import` | Summary of the task created, including the allocated ID and actual destination. |
 | `show` | Task summary plus integer `schema_version`, nullable strings `priority`, `parent` and `due`, string arrays `tags` and `depends_on`, `custom` and the original Markdown `source` including delimiters and line endings. |
+| `board list` | Array of board summaries with string fields `path` and `title`, sorted by board-relative path. |
+| `board show` | Board summary plus integer `schema_version`, ordered string arrays `columns` and `tasks`, and the original Markdown `source`. `groups` is an ordered array of objects with `status` and `cards` (task summaries). **Sem coluna** has `status: null` when present. `unresolved` contains the written `id`, `resolution` and candidate `{id,path}` objects for each unresolved reference in stored order. |
+| `board create`, `board remove`, `board add-card`, `board remove-card`, `board reorder-card`, `board move-card` | An acknowledgement with `ok: true` and the journal ID in `operation`. A reorder or status move that makes no change returns `operation: null`. |
 | `tree` | Array of task summaries with nullable `parent`, integer `depth` and `position` (`root`, `child`, `unresolved_parent` or `parent_cycle`). |
 | `ready [ID]` | Array of task summaries with derived `readiness` (`ready`, `blocked` or `unresolved`). |
 | `dep show` | Subject summary in `task`, direct `prerequisites` in source order, and `dependents` as summaries in path order. Each prerequisite has its written `id`, `resolution` (`resolved`, `missing`, `ambiguous`, `invalid` or `unsupported`), and an array of candidate `{id,path}` objects. |
 | `dep graph` | Subject summary in `task`, the chosen `direction` (`prerequisites` or `dependents`), and an ordered `edges` array. Each edge contains string IDs `prerequisite` and `dependent`, plus the same `resolution` values as `dep show`. An isolated task has an empty array. |
-| `validate` | Counts `errors` and `warnings`, booleans `scan_complete`, `history_complete` and `recovery_complete`, and a `findings` array. A completed report is available on stdout even when findings produce a nonzero exit. |
+| `validate` | Counts `errors` and `warnings`, booleans `scan_complete` (task and board scans), `history_complete` and `recovery_complete`, and a `findings` array. A completed report is available on stdout even when findings produce a nonzero exit. |
 | `remove --dry-run` | A `plan` token and an `edits` array with `id`, `path`, `field` and a half-open byte `span` (`start`, `end`) in the original file. |
 | `recover prune` | A boolean `dry_run` and an `operations` array of selected operation IDs in ascending order. |
 | `init`, `set`, `unset`, `status`, `log add`, `edit`, `move`, `remove`, `parent add/remove`, `dep add/remove`, `recover resume/rollback` | An acknowledgement with `ok: true` and `operation` containing the journal ID when available, otherwise JSON null. Pass the ID from `remove` to `recover rollback`. |
@@ -405,7 +485,7 @@ underlying error. Inspect the reported task or operation before retrying.
 | --- | --- |
 | `--project DIR` | Select an existing project directory. Default: exact CWD; no ancestor/Git-root search. |
 | `--tasks-root DIR` | Select an independent collection within the project. Relative paths resolve against the project. |
-| `--boards-root DIR` | Select the excluded boards subtree beneath the effective collection. Relative paths resolve against the task root. |
+| `--boards-root DIR` | Select the board subtree beneath the effective collection. Task discovery skips it. Relative paths resolve against the task root. |
 | `--id-prefix PREFIX` | Select the prefix for newly generated IDs. |
 | `--timezone IANA_NAME` | Override the project time zone. |
 | `--exclude GLOB` | Repeat once per pattern. Replace the configured exclusion list. Quote shell wildcards. |

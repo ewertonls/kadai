@@ -72,6 +72,8 @@ execute :: proc(
 		text, err := list_text(items, a.long)
 		if err != nil do return "", "cannot encode task list", .Output_Failed
 		return text, "", .Success
+	case "board":
+		return execute_board(cwd, a, stdin, completed)
 	case "remove":
 		if len(a.words) != 1 do return "", "remove requires an ID", .Usage
 		remove := app.Removal {
@@ -314,6 +316,8 @@ run_command :: proc(
 		a, parse_err = parse_options(Add_Flags, args)
 	case Log_Flags:
 		a, parse_err = parse_options(Log_Flags, args)
+	case Board_Flags:
+		a, parse_err = parse_options(Board_Flags, args)
 	case Import_Flags:
 		a, parse_err = parse_options(Import_Flags, args)
 	case Edit_Flags:
@@ -380,7 +384,12 @@ run_command :: proc(
 		}
 		if report.write_started {
 			effect := "Changes may remain."
-			if report.preparation_failed do effect = "Preparation stopped before changing task files."
+			if report.preparation_failed {
+				board_write :=
+					command.name == "board" && len(a.words) > 0 && a.words[0] != "move-card"
+				files := "board files" if board_write else "task files"
+				effect = fmt.tprintf("Preparation stopped before changing %s.", files)
+			}
 			return diagnose(
 				stderr,
 				.Write_Incomplete,

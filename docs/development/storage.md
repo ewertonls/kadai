@@ -37,6 +37,8 @@ On macOS and Linux, private memory mappings keep the plan and image inodes alive
 
 `app.recover_collection` resumes or rolls back an interrupted operation under the same locks. It validates the plan and verifies each affected path before proceeding, then rechecks each step as it runs. Rollback proceeds in reverse and records its direction durably. A later edit, a recreated destination or a corrupt snapshot stops recovery. Successful completion records a synced receipt before clearing intent. An explicit rollback of a committed operation requires its ID, receipt and matching on-disk state.
 
+Board creation, removal and membership edits use the same journal format, with distinct record kinds for board operations. The record holds the path relative to `tasks.root`. Recovery checks that path against the current board root and validates the relevant board source against the effective schema. Existing task records retain their format. Creation and removal records require KAD-058. Membership edit records require KAD-059.
+
 `recover prune` verifies the completion receipts, manifests and images of eligible operations before removing the first archive. With the writer locks held, it renames each selected archive from `.kadai/recovery/<id>/` to private `.kadai/pruning/<id>/` before deleting its files. This keeps partially deleted archives out of recovery. Cleanup retains the plan and final receipt until the images are gone so a later prune can recognize the remaining files and finish an interrupted deletion.
 
 

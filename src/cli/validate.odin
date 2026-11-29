@@ -13,7 +13,9 @@ validation_complete :: proc(r: app.Validation) -> bool {
 validation_text :: proc(r: app.Validation) -> string {
 	if len(r.findings) == 0 && validation_complete(r) do return "Valid. No issues found.\n"
 	b := strings.builder_make(context.temp_allocator)
+	scan_summary := "Task scan incomplete.\n"
 	for f in r.findings {
+		if f.code == "board_scan_incomplete" do scan_summary = "Board scan incomplete.\n"
 		if f.path != "" {
 			strings.write_string(&b, terminal_field(f.path))
 			if f.location.line > 0 do fmt.sbprintf(&b, ":%d:%d", f.location.line, f.location.column)
@@ -34,7 +36,7 @@ validation_text :: proc(r: app.Validation) -> string {
 		}
 		for edge in f.edges do fmt.sbprintf(&b, "  %s references %s\n", edge.from, edge.to)
 	}
-	if !r.scan_complete do strings.write_string(&b, "Task scan incomplete.\n")
+	if !r.scan_complete do strings.write_string(&b, scan_summary)
 	if !r.history_complete do strings.write_string(&b, "Used-ID history check incomplete.\n")
 	if !r.recovery_complete do strings.write_string(&b, "Recovery check incomplete.\n")
 	fmt.sbprintf(

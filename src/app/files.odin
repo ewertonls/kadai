@@ -6,8 +6,8 @@ import "kadai:identity"
 import "kadai:project"
 import "kadai:storage"
 
-// The planner runs under writer coordination and sees a freshly built index.
-// The planner queues generated IDs before returning collection-relative changes.
+// The planner runs under writer coordination. Task writers get an index and
+// ID history. Board writers can read the task inventory when resolving IDs.
 Plan_Changes :: proc(view: ^Collection, data: rawptr) -> ([]storage.Change, string)
 
 @(private)
@@ -29,6 +29,8 @@ mutate_collection :: proc(
 	plan: Plan_Changes,
 	data: rawptr = nil,
 	limits := project.DEFAULT_SCAN_LIMITS,
+	boards_only := false,
+	prepare_scan: proc(view: ^Collection, data: rawptr) -> (project.Scan_Usage, string) = nil,
 ) -> (
 	operation, issue: string,
 ) {
@@ -44,17 +46,27 @@ mutate_collection :: proc(
 	root := view.config.tasks
 	if issue = storage.check_pending(&w, root, limits.entries); issue != "" do return
 	if e = storage.lock_collection(&w, root); e != nil do return "", os.error_string(e)
-	view.index = project.build_index(project.scan(view.config, limits, &view.glob_budget))
-	if !view.index.complete do return "", view.index.problem
-	view.history, issue = identity.load(
-		root,
-		limits.yaml.bytes,
-		limits.entries,
-		limits.total_bytes,
-	)
-	if issue != "" do return
-	for key in view.index.by_id {
-		if issue = identity.observe(&view.history, key); issue != "" do return
+	if !boards_only {
+		// Include documents read during preparation in the task scan's budget.
+		usage: project.Scan_Usage
+		if prepare_scan != nil {
+			usage, issue = prepare_scan(&view, data)
+			if issue != "" do return
+		}
+		view.index = project.build_index(
+			project.scan(view.config, limits, &view.glob_budget, prior_usage = usage),
+		)
+		if !view.index.complete do return "", view.index.problem
+		view.history, issue = identity.load(
+			root,
+			limits.yaml.bytes,
+			limits.entries,
+			limits.total_bytes,
+		)
+		if issue != "" do return
+		for key in view.index.by_id {
+			if issue = identity.observe(&view.history, key); issue != "" do return
+		}
 	}
 	changes: []storage.Change
 	changes, issue = plan(&view, data)
@@ -89,7 +101,7 @@ mutate_collection :: proc(
 		&w,
 		changes,
 		journal_limits(limits),
-		record_ids,
+		nil if boards_only else record_ids,
 		&view.history,
 		started,
 		preparation_failed,
@@ -138,6 +150,11 @@ validate_paths :: proc(
 	changes: []storage.Change,
 ) -> string {
 	for c in changes {
+		if c.board {
+			use := project.Board_Path_Use.Create if c.kind == .Create else .Read
+			if issue := project.board_journal_path(cfg, c.path, use); issue != "" do return issue
+			continue
+		}
 		directory := c.kind == .Move_Directory
 		if _, issue := project.task_path(cfg, c.path, c.kind == .Create, directory, &view.glob_budget); issue != "" do return issue
 		if c.kind == .Move || directory {
