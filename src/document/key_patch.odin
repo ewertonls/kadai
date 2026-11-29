@@ -42,7 +42,7 @@ line_ending :: proc(source: string, lf: int) -> string {
 // delimiter at EOF has no line ending to compare.
 @(private)
 insertion_line_ending :: proc(
-	doc: ^Task_Document,
+	doc: ^Markdown_Document,
 	pos: int,
 	name: string,
 	loc: yaml.Location,

@@ -1,7 +1,6 @@
 package document
 
 import "base:runtime"
-import "core:fmt"
 import "core:strings"
 import "core:unicode"
 import "kadai:task"
@@ -29,7 +28,7 @@ Field_Error        :: struct {
 }
 
 Decode_Status :: enum {
-	Non_Task,
+	Unrecognized,
 	Decoded,
 	Invalid_Fields,
 	Unsupported_Schema,
@@ -39,26 +38,16 @@ Decode_Status :: enum {
 }
 
 Task_Document :: struct {
-	source, path      : string,
-	parts             : Frontmatter,
-	frontmatter_limits: Frontmatter_Limits,
-	root              : yaml.Node,
-	fields            : Task_Fields,
-	status            : Decode_Status,
-	boundary_status   : Frontmatter_Status,
-	yaml_error        : yaml.Error,
-	probe             : yaml.Mapping_Probe,
-	field_errors      : [dynamic]Field_Error,
-	diagnostics       : [dynamic]yaml.Diagnostic,
+	using markdown: Markdown_Document,
+	fields        : Task_Fields,
+	field_errors  : [dynamic]Field_Error,
 }
 
 destroy :: proc(doc: ^Task_Document) {
-	for &d in doc.diagnostics do yaml.destroy_diagnostic(&d)
-	delete(doc.diagnostics)
+	destroy_markdown(doc)
 	delete(doc.field_errors)
 	delete(doc.fields.tags)
 	delete(doc.fields.depends_on)
-	yaml.destroy(&doc.root)
 	doc^ = {}
 }
 
@@ -74,136 +63,49 @@ decode_task :: proc(
 	doc: Task_Document,
 	alloc_err: runtime.Allocator_Error,
 ) #optional_allocator_error {
-	doc.source, doc.path = source, path
-	doc.frontmatter_limits = {task_source_bytes, yaml_limits.bytes}
-	alloc_err = decode_fields(&doc, vocabulary, yaml_limits)
+	doc.markdown = {
+		source             = source,
+		path               = path,
+		frontmatter_limits = {task_source_bytes, yaml_limits.bytes},
+	}
+	matched, err := decode_markdown(&doc, "task", yaml_limits)
+	alloc_err = err
+	if matched && alloc_err == nil do alloc_err = decode_fields(&doc, vocabulary)
 	if alloc_err != nil {
 		destroy(&doc)
 		doc = Task_Document {
-			source = source,
-			path   = path,
-			status = .Allocation_Error,
+			markdown = {source = source, path = path, status = .Allocation_Error},
 		}
 	}
 	return
-}
-
-// Discovery and import must agree even when a broken header has only a
-// parser-proven marker. Report the bytes inspected for aggregate scan budgets.
-recognize_candidate :: proc(
-	doc: ^Task_Document,
-	limits: yaml.Limits,
-) -> (
-	candidate: bool,
-	header_bytes: int,
-	issue: string,
-) {
-	header_bytes = doc.parts.header.end - doc.parts.header.start
-	if doc.status == .Allocation_Error do return false, header_bytes, "recognition allocation failed"
-	if doc.boundary_status == .YAML_Document_Too_Large ||
-	   doc.boundary_status == .Task_Source_Too_Large ||
-	   doc.boundary_status == .Invalid_Limits ||
-	   doc.yaml_error == .Too_Deep ||
-	   doc.yaml_error == .Too_Many_Nodes {
-		return false, header_bytes, fmt.tprintf("scan incomplete: %s", doc.diagnostics[0].message)
-	}
-	if doc.status == .Boundary_Error {
-		failure: yaml.Parse_Failure
-		doc.probe, header_bytes, failure = probe_broken_header(doc.source, limits)
-		switch e in failure {
-		case yaml.Error:
-			if e == .Too_Many_Nodes do return false, header_bytes, fmt.tprintf("yaml_nodes_document limit exceeded: observed %d, limit %d", doc.probe.nodes, limits.nodes)
-			if e == .Too_Deep do return false, header_bytes, fmt.tprintf("yaml_depth limit exceeded: observed %d, limit %d", limits.depth + 1, limits.depth)
-		case runtime.Allocator_Error:
-			return false, header_bytes, "recognition allocation failed"
-		}
-	}
-	if doc.status == .Boundary_Error || doc.status == .YAML_Error do return doc.probe.matched, header_bytes, ""
-	return doc.status != .Non_Task, header_bytes, ""
 }
 
 @(private)
 decode_fields :: proc(
 	doc: ^Task_Document,
 	vocabulary: task.Vocabulary,
-	yaml_limits: yaml.Limits,
 ) -> (
 	err: runtime.Allocator_Error,
 ) {
-	source, path := doc.source, doc.path
-	failure: yaml.Diagnostic
-	if !yaml.valid_limits(yaml_limits) {
-		doc.status, doc.boundary_status = .Boundary_Error, .Invalid_Limits
-		add_diagnostic(doc, yaml.invalid_limits_diagnostic(path, yaml_limits)) or_return
-		return
-	}
-	doc.parts, doc.boundary_status = extract_frontmatter(
-		source,
-		doc.frontmatter_limits,
-		&failure,
-		path,
-	)
-	if doc.boundary_status == .Absent do return
-	if doc.boundary_status != .Present {
-		doc.status = .Boundary_Error
-		add_diagnostic(doc, failure) or_return
-		return
-	}
-	header := doc.parts.header
-	parse_err: yaml.Parse_Failure
-	doc.probe = {
-		key   = "kadai",
-		value = "task",
-	}
-	doc.root, parse_err = yaml.parse_mapping_checked(
-		source[header.start:header.end],
-		yaml_limits,
-		&failure,
-		path,
-		&doc.probe,
-	)
-	switch e in parse_err {
-	case runtime.Allocator_Error:
-		return e
-	case yaml.Error:
-		doc.yaml_error = e
-		doc.status = .YAML_Error
-		failure.location = markdown_location(header, failure.location)
-		add_diagnostic(doc, failure) or_return
-		return
-	}
-	marker := yaml.lookup(&doc.root, "kadai")
-	if marker == nil || marker.kind != .String || marker.text != "task" do return
-
 	read_text(doc, "id", &doc.fields.id, vocabulary) or_return
 	version := yaml.lookup(&doc.root, "schema_version")
-	if version == nil || version.kind == .Null {
-		doc.fields.schema_version = {
-			digits = "1",
-			base   = 10,
-		}
-	} else {
-		n, ok := yaml.integer_value(version)
-		if !ok || n.negative || n.digits == "0" {
-			field_error(doc, "schema_version", .Invalid_Value, version) or_return
-			doc.status = .Invalid_Fields
-			return
-		}
-		doc.fields.schema_version = n
-		if n.digits != "1" {
-			doc.status = .Unsupported_Schema
-			add_diagnostic(
-				doc,
-				yaml.diagnostic(
-					path,
-					"unsupported_task_schema",
-					"schema_version",
-					"Use a Kadai version that supports this task schema.",
-					markdown_location(header, version.location),
-				),
-			) or_return
-			return
-		}
+	n, valid := schema_version(version)
+	if !valid {
+		field_error(doc, "schema_version", .Invalid_Value, version) or_return
+		doc.status = .Invalid_Fields
+		return
+	}
+	doc.fields.schema_version = n
+	if n.digits != "1" {
+		doc.status = .Unsupported_Schema
+		field_diagnostic(
+			doc,
+			"unsupported_task_schema",
+			"schema_version",
+			"Use a Kadai version that supports this task schema.",
+			version,
+		) or_return
+		return
 	}
 
 	read_text(doc, "title", &doc.fields.title, vocabulary) or_return

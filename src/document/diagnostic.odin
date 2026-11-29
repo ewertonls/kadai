@@ -13,7 +13,7 @@ markdown_location :: proc(header: Byte_Range, loc: yaml.Location) -> yaml.Locati
 // Transfer the diagnostic to the document, or release it on allocation failure.
 @(private)
 add_diagnostic :: proc(
-	doc: ^Task_Document,
+	doc: ^Markdown_Document,
 	diagnostic: yaml.Diagnostic,
 ) -> runtime.Allocator_Error {
 	d := diagnostic
@@ -37,6 +37,15 @@ field_error :: proc(
 ) -> runtime.Allocator_Error {
 	_ = append(&doc.field_errors, Field_Error{field, reason}) or_return
 	code, message := field_problem(field, reason, node)
+	return field_diagnostic(doc, code, field, message, node)
+}
+
+@(private)
+field_diagnostic :: proc(
+	doc: ^Markdown_Document,
+	code, field, message: string,
+	node: ^yaml.Node,
+) -> runtime.Allocator_Error {
 	loc: yaml.Location
 	if node != nil do loc = markdown_location(doc.parts.header, node.location)
 	d := yaml.diagnostic(doc.path, code, field, message, loc) or_return

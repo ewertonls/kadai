@@ -26,7 +26,6 @@ compose_header_edit :: proc(
 	return compose_header_parts(doc, span, {replacement})
 }
 
-// Copy each piece directly to the candidate after checking their combined size.
 @(private)
 compose_header_parts :: proc(
 	doc: ^Task_Document,
@@ -47,6 +46,20 @@ compose_header_parts :: proc(
 				"Select a parsed v1 task with a valid ID before editing its header.",
 			) or_return
 	}
+	return splice_header_parts(doc, span, parts)
+}
+
+// Copy the edited span into a parsed Markdown envelope, preserving the suffix
+// from the original source.
+@(private)
+splice_header_parts :: proc(
+	doc: ^Markdown_Document,
+	span: Byte_Range,
+	parts: []string,
+) -> (
+	candidate: string,
+	err: Header_Edit_Error,
+) {
 	header := doc.parts.header
 	size := header.end - header.start
 	if span.start < 0 || span.end < span.start || span.end > size {
@@ -126,7 +139,7 @@ compose_header_parts :: proc(
 // Check the byte budgets before allocating an encoded token or a complete candidate.
 @(private)
 header_edit_sizes :: proc(
-	doc: ^Task_Document,
+	doc: ^Markdown_Document,
 	span: Byte_Range,
 	token_bytes: int,
 ) -> (

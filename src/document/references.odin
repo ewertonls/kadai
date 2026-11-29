@@ -50,3 +50,17 @@ reference_locations :: proc(
 	}
 	return
 }
+
+board_task_locations :: proc(
+	doc: ^Board_Document,
+) -> (
+	locations: []yaml.Location,
+	err: runtime.Allocator_Error,
+) {
+	if len(doc.fields.tasks) == 0 do return
+	// The decoded IDs correspond one-to-one with the items in the verified sequence.
+	node := yaml.lookup(&doc.root, "tasks")
+	locations = make([]yaml.Location, len(node.items), context.temp_allocator) or_return
+	for item, i in node.items do locations[i] = markdown_location(doc.parts.header, item.location)
+	return
+}

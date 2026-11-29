@@ -49,21 +49,18 @@ sequence_matches :: proc(node: ^yaml.Node, want: Expected_Sequence) -> bool {
 
 @(private)
 find_sequence_item :: proc(
-	doc: ^Task_Document,
-	field: Sequence_Field,
+	doc: ^Markdown_Document,
+	name: string,
 	items: []yaml.Node,
 	value: string,
 	loc: yaml.Location,
+	ids: bool,
 ) -> (
 	index: int,
 	err: Header_Edit_Error,
 ) {
-	names := Sequence_Field_Name
-	name := names[field]
 	fold_ids :=
-		field == .Depends_On &&
-		len(value) <= doc.frontmatter_limits.yaml_document_bytes &&
-		task.valid_id(value)
+		ids && len(value) <= doc.frontmatter_limits.yaml_document_bytes && task.valid_id(value)
 	index = -1
 	for &item, i in items {
 		if item.kind == .Null || item.kind == .Sequence || item.kind == .Mapping {
@@ -79,7 +76,7 @@ find_sequence_item :: proc(
 					doc.path,
 					"ambiguous_sequence_item",
 					name,
-					"Select a unique sequence item to remove.",
+					"Select a unique sequence item.",
 					markdown_location(doc.parts.header, item.location),
 				) or_return
 		}
@@ -91,7 +88,7 @@ find_sequence_item :: proc(
 				doc.path,
 				"missing_sequence_item",
 				name,
-				"Select an existing sequence item to remove.",
+				"Select an existing sequence item.",
 				loc,
 			) or_return
 	}
@@ -162,7 +159,14 @@ plan_sequence_patch :: proc(
 			quote = "'"
 		}
 	case .Remove:
-		want.index = find_sequence_item(&doc, field, items, value, loc) or_return
+		want.index = find_sequence_item(
+			&doc,
+			name,
+			items,
+			value,
+			loc,
+			ids = field == .Depends_On,
+		) or_return
 		loc = markdown_location(doc.parts.header, items[want.index].location)
 	}
 
@@ -176,40 +180,54 @@ plan_sequence_patch :: proc(
 			{point.indent, name, ": [", quote, token, quote, "]", point.eol},
 		) or_return
 	} else {
-		header := source[doc.parts.header.start:doc.parts.header.end]
-		splice: Item_Splice
-		ok: bool
-		#partial switch node.style {
-		case .Plain:
-			// An explicit or implicit null starts the first list at the existing value.
-			splice, ok = null_item_splice(header, node)
-		case .Flow:
-			splice, ok = flow_item_splice(header, node, want.index)
-		case .Block:
-			splice, ok = block_item_splice(header, node, want.index, doc.root.column - 1)
-		}
-		if !ok {
-			return "",
-				yaml.diagnostic(
-					path,
-					"unsafe_source_patch",
-					name,
-					"Choose a sequence item with isolated separators and unambiguous comments.",
-					loc,
-				) or_return
-		}
-		if node.style == .Block && edit == .Append {
-			splice.suffix = insertion_line_ending(&doc, splice.span.start, name, loc) or_return
-		}
-		edited = compose_header_parts(
-			&doc,
-			splice.span,
-			{splice.prefix, quote, token, quote, splice.suffix},
-		) or_return
+		edited = splice_sequence_item(&doc, node, want.index, name, quote, token, loc) or_return
 	}
 	defer if err != nil {
 		delete(edited)
 	}
 	verify_field_patch(&doc, edited, name, want, loc, vocabulary, yaml_limits) or_return
 	return edited, nil
+}
+
+@(private)
+splice_sequence_item :: proc(
+	doc: ^Markdown_Document,
+	node: ^yaml.Node,
+	index: int,
+	name, quote, token: string,
+	loc: yaml.Location,
+) -> (
+	candidate: string,
+	err: Header_Edit_Error,
+) {
+	header := doc.source[doc.parts.header.start:doc.parts.header.end]
+	splice: Item_Splice
+	ok: bool
+	#partial switch node.style {
+	case .Plain:
+		// An explicit or implicit null starts the first list at the existing value.
+		splice, ok = null_item_splice(header, node)
+	case .Flow:
+		splice, ok = flow_item_splice(header, node, index)
+	case .Block:
+		splice, ok = block_item_splice(header, node, index, doc.root.column - 1)
+	}
+	if !ok {
+		return "",
+			yaml.diagnostic(
+				doc.path,
+				"unsafe_source_patch",
+				name,
+				"Choose a sequence item with isolated separators and unambiguous comments.",
+				loc,
+			) or_return
+	}
+	if node.style == .Block && index == len(node.items) {
+		splice.suffix = insertion_line_ending(doc, splice.span.start, name, loc) or_return
+	}
+	return splice_header_parts(
+		doc,
+		splice.span,
+		{splice.prefix, quote, token, quote, splice.suffix},
+	)
 }

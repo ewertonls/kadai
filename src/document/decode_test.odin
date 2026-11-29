@@ -103,7 +103,7 @@ decode_nulls_and_schema_envelope :: proc(t: ^testing.T) {
 	for input in ordinary_inputs {
 		ordinary := decode_task(input)
 		defer destroy(&ordinary)
-		testing.expect_value(t, ordinary.status, .Non_Task)
+		testing.expect_value(t, ordinary.status, .Unrecognized)
 		testing.expect_value(t, len(ordinary.diagnostics), 0)
 	}
 }
