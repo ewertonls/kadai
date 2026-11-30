@@ -17,12 +17,14 @@ Change      :: struct {
 	expected         : string, // Physical file identity and SHA-256 from the decision read.
 	data             : []byte,
 	members          : []Tree_Entry, // Directory membership captured by the planner.
+	board            : bool,
 }
 
 Step :: struct {
 	kind                           : Change_Kind,
 	path, destination              : string,
 	before, after, backup, restored: string,
+	board                          : bool,
 }
 
 @(private)
@@ -40,15 +42,18 @@ state :: proc(
 	f: ^os.File,
 	limit: int,
 	version := CURRENT_JOURNAL_VERSION,
+	decision_version: ^string = nil,
 ) -> (
 	value: string,
 	err: os.Error,
 ) {
 	info := file_info(f) or_return
 	if info.size < 0 || info.size > i64(limit) do return "", .Short_Buffer
-	identity := stream_version(f, info, limit) or_return
+	identity := journal_identity(f, info, version) or_return
+	checksum := stream_digest(f, info, limit) or_return
 	attributes := metadata(f, version = version) or_return
-	return fmt.tprintf("%s:%s", identity, attributes), nil
+	if decision_version != nil do decision_version^ = version_from_digest(info, checksum)
+	return fmt.tprintf("%s.%s:%s", identity, checksum, attributes), nil
 }
 
 // "-" denotes verified absence. Every existing input must be a regular,
@@ -60,6 +65,7 @@ entry_state :: proc(
 	limit: int,
 	budget: ^i64 = nil,
 	version := CURRENT_JOURNAL_VERSION,
+	decision_version: ^string = nil,
 ) -> (
 	value: string,
 	err: os.Error,
@@ -73,7 +79,7 @@ entry_state :: proc(
 		if info.size < 0 || info.size > budget^ do return "", .Short_Buffer
 		budget^ -= info.size
 	}
-	return state(f, limit, version)
+	return state(f, limit, version, decision_version)
 }
 
 @(private)
@@ -139,6 +145,7 @@ prepare_step :: proc(
 	if len(c.data) > limit do return {}, .Short_Buffer
 	step = {
 		kind        = c.kind,
+		board       = c.board,
 		path        = c.path,
 		destination = c.destination,
 		before      = "-",
@@ -150,17 +157,16 @@ prepare_step :: proc(
 	dir := open_dir(slash(os.dir(path)), create = c.kind == .Create) or_return
 	defer close_dir(&dir)
 	name := os.base(path)
-	step.before = entry_state(&dir, name, limit, version = version) or_return
 	original: ^os.File
 	defer if original != nil {os.close(original)}
 	if c.kind == .Create {
+		step.before = entry_state(&dir, name, limit, version = version) or_return
 		if step.before != "-" do return {}, .Exist
 	} else {
-		if c.expected == "" || !strings.has_prefix(step.before, fmt.tprintf("%s:", c.expected)) do return {}, .Invalid_File
 		original = regular(&dir, name, mutation = true) or_return
-		// Validate this particular open handle before accepting its bytes or metadata.
-		opened := state(original, limit, version) or_return
-		if opened != step.before do return {}, .Invalid_File
+		observed: string
+		step.before = state(original, limit, version, &observed) or_return
+		if observed != c.expected do return {}, .Invalid_File
 		bytes := read_bounded(original, limit, context.allocator) or_return
 		defer delete(bytes)
 		info := file_info(original) or_return

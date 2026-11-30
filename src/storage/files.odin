@@ -109,8 +109,8 @@ checked_project_source :: proc(
 	source := regular(d, name, writable = true) or_return
 	defer if err != nil {os.close(source)}
 	info := file_info(source) or_return
-	version := stream_version(source, info, limit) or_return
-	if version != expected do return nil, .Invalid_File
+	checksum := stream_digest(source, info, limit) or_return
+	if version_from_digest(info, checksum) != expected do return nil, .Invalid_File
 	return source, nil
 }
 

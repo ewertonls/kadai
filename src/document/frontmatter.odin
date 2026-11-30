@@ -1,4 +1,4 @@
-// Interprets task Markdown and applies source-preserving frontmatter edits.
+// Interprets Kadai Markdown and applies source-preserving frontmatter edits.
 package document
 
 import "base:runtime"
@@ -217,13 +217,17 @@ potential_header :: proc(prefix: string) -> bool {
 // Recover only a parser-proven discriminator when extraction fails. Stop at
 // the closing delimiter or the first invalid line. Never inspect body text.
 probe_broken_header :: proc(
-	source: string,
+	source, marker: string,
 	limits: yaml.Limits,
 ) -> (
 	probe: yaml.Mapping_Probe,
 	bytes: int,
 	failure: yaml.Parse_Failure,
 ) {
+	probe = {
+		key   = "kadai",
+		value = marker,
+	}
 	s := strings.trim_prefix(source, "\uFEFF")
 	start, status := delimiter(s)
 	if status != .Present do return
@@ -241,10 +245,6 @@ probe_broken_header :: proc(
 		}
 		if invalid do break
 		bytes, pos = end, end
-	}
-	probe = {
-		key   = "kadai",
-		value = "task",
 	}
 	node: yaml.Node
 	node, failure = yaml.parse_mapping_checked(s[:bytes], limits, probe = &probe)

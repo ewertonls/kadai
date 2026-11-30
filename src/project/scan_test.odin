@@ -20,7 +20,7 @@ discovery_boundaries_and_classification :: proc(t: ^testing.T) {
 		{"recognition/partial-id-invalid-status", 1, .Invalid_Fields},
 		{"recognition/future-schema", 1, .Unsupported_Schema},
 		{"recognition/missing-close", 1, .Boundary_Error},
-		{"recognition/commented-marker", 0, .Non_Task},
+		{"recognition/commented-marker", 0, .Unrecognized},
 		{"recognition/duplicate-marker", 1, .YAML_Error},
 	}
 	for c in cases {

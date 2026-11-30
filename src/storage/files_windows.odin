@@ -1,5 +1,6 @@
 package storage
 
+import "core:fmt"
 import "core:os"
 import "core:strings"
 import w "core:sys/windows"
@@ -20,6 +21,17 @@ windows_error :: proc(e: u32) -> os.Error {
 
 @(private)
 wide :: proc(s: string) -> w.wstring {return w.utf8_to_wstring(s)}
+
+// The pinned Odin lstat can report a reparse point as a regular file or directory.
+@(private)
+reject_reparse_point :: proc(path: string) -> os.Error {
+	if len(path) < 3 || path[1:3] != ":/" do return .Invalid_Path
+	native, _ := strings.replace_all(path, "/", "\\", context.temp_allocator)
+	attrs := w.GetFileAttributesW(wide(fmt.tprintf(`\\?\%s`, native)))
+	if attrs == w.INVALID_FILE_ATTRIBUTES do return native_error()
+	if attrs & w.FILE_ATTRIBUTE_REPARSE_POINT != 0 do return .Invalid_File
+	return nil
+}
 
 foreign import ntdll "system:ntdll.lib"
 foreign ntdll {

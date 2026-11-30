@@ -23,8 +23,9 @@ DEFAULT_JOURNAL_LIMITS :: Journal_Limits {
 Journal_Version         :: enum {
 	V1,
 	V2,
+	V3,
 }
-CURRENT_JOURNAL_VERSION :: Journal_Version.V2 when ODIN_OS == .Darwin else Journal_Version.V1
+CURRENT_JOURNAL_VERSION :: Journal_Version.V3 when ODIN_OS == .Darwin else Journal_Version.V1
 
 Transaction   :: struct {
 	id     : string,
@@ -49,18 +50,44 @@ decode_path :: proc(value: string, directory := false) -> (path: string, valid: 
 	return string(bytes), relative_file(string(bytes), directory)
 }
 
+// Board records have the same images and stamps as ordinary file changes.
+// Distinct kind codes keep recovery from guessing the document type by path.
+@(private)
+BOARD_CREATE_RECORD :: 5
+@(private)
+BOARD_DELETE_RECORD :: 6
+@(private)
+BOARD_REPLACE_RECORD :: 7
+
 // Flat, versioned, length-bounded ASCII records. Hex paths also support
 // whitespace/newlines. The pointer includes a checksum of the entire manifest.
 @(private)
 manifest :: proc(steps: []Step, limit: int, version := CURRENT_JOURNAL_VERSION) -> (string, bool) {
 	b := strings.builder_make(context.temp_allocator)
-	header := "kadai-transaction-v1\n" if version == .V1 else "kadai-transaction-v2\n"
-	strings.write_string(&b, header)
+	headers := [Journal_Version]string {
+		.V1 = "kadai-transaction-v1\n",
+		.V2 = "kadai-transaction-v2\n",
+		.V3 = "kadai-transaction-v3\n",
+	}
+	strings.write_string(&b, headers[version])
 	for s in steps {
+		kind := int(s.kind)
+		if s.board {
+			switch s.kind {
+			case .Create:
+				kind = BOARD_CREATE_RECORD
+			case .Delete:
+				kind = BOARD_DELETE_RECORD
+			case .Replace:
+				kind = BOARD_REPLACE_RECORD
+			case .Move, .Move_Directory:
+				return "", false
+			}
+		}
 		fmt.sbprintf(
 			&b,
 			"%d %s %s %s %s %s %s\n",
-			int(s.kind),
+			kind,
 			encode_path(s.path),
 			encode_path(s.destination),
 			s.before,
@@ -86,13 +113,15 @@ fits_plan :: proc(count: int, l: Journal_Limits) -> bool {
 }
 
 @(private)
-file_stamp :: proc(s: string) -> bool {
+file_stamp :: proc(s: string, version: Journal_Version) -> bool {
 	parts := strings.split_n(s, ".", 4, context.temp_allocator)
 	if len(parts) != 3 ||
 	   parts[0] == "" ||
 	   parts[1] == "" ||
-	   strings.trim_left(parts[0], "0123456789") != "" ||
 	   strings.trim_left(parts[1], "0123456789") != "" {return false}
+	if version == .V3 {
+		if len(parts[0]) != 32 || strings.trim_left(parts[0], "0123456789abcdef") != "" do return false
+	} else if strings.trim_left(parts[0], "0123456789") != "" {return false}
 	hashes := parts[2]
 	return(
 		len(hashes) == 129 &&
@@ -103,10 +132,15 @@ file_stamp :: proc(s: string) -> bool {
 }
 
 @(private)
-valid_stamps :: proc(s: Step) -> bool {
+valid_stamps :: proc(s: Step, version: Journal_Version) -> bool {
 	switch s.kind {
 	case .Create:
-		return s.before == "-" && s.backup == "-" && s.restored == "-" && file_stamp(s.after)
+		return(
+			s.before == "-" &&
+			s.backup == "-" &&
+			s.restored == "-" &&
+			file_stamp(s.after, version) \
+		)
 	case .Move_Directory:
 		valid_backup :=
 			hex_digest(s.backup) ||
@@ -116,10 +150,10 @@ valid_stamps :: proc(s: Step) -> bool {
 				hex_digest(s.backup[65:])
 		return hex_digest(s.before) && s.before == s.after && valid_backup && s.restored == "-"
 	case .Replace, .Delete, .Move:
-		if !file_stamp(s.before) || !file_stamp(s.backup) || payload_signature(s.before) != payload_signature(s.backup) do return false
+		if !file_stamp(s.before, version) || !file_stamp(s.backup, version) || payload_signature(s.before) != payload_signature(s.backup) do return false
 		if s.kind == .Move do return s.after == s.before && s.restored == "-"
-		if !file_stamp(s.restored) || payload_signature(s.before) != payload_signature(s.restored) do return false
-		return s.after == "-" if s.kind == .Delete else file_stamp(s.after)
+		if !file_stamp(s.restored, version) || payload_signature(s.before) != payload_signature(s.restored) do return false
+		return s.after == "-" if s.kind == .Delete else file_stamp(s.after, version)
 	}
 	unreachable()
 }
@@ -134,6 +168,8 @@ parse_manifest :: proc(src: string, l: Journal_Limits) -> ([]Step, Journal_Versi
 		version = .V1
 	case "kadai-transaction-v2":
 		version = .V2
+	case "kadai-transaction-v3":
+		when ODIN_OS == .Darwin {version = .V3} else {return nil, {}, false}
 	case:
 		return nil, {}, false
 	}
@@ -142,15 +178,25 @@ parse_manifest :: proc(src: string, l: Journal_Limits) -> ([]Step, Journal_Versi
 	for row in strings.split_iterator(&input, "\n") {
 		if !fits_plan(len(steps) + 1, l) do return nil, {}, false
 		v := strings.split_n(row, " ", 8, context.temp_allocator)
-		if len(v) != 7 || len(v[0]) != 1 || v[0][0] < '0' || v[0][0] > '4' do return nil, {}, false
+		if len(v) != 7 || len(v[0]) != 1 || v[0][0] < '0' || v[0][0] > '0' + BOARD_REPLACE_RECORD do return nil, {}, false
+		kind := v[0][0] - '0'
 		s := Step {
-			kind     = Change_Kind(v[0][0] - '0'),
 			before   = v[3],
 			after    = v[4],
 			backup   = v[5],
 			restored = v[6],
 		}
-		if !valid_stamps(s) do return nil, {}, false
+		switch kind {
+		case BOARD_CREATE_RECORD:
+			s.kind, s.board = .Create, true
+		case BOARD_DELETE_RECORD:
+			s.kind, s.board = .Delete, true
+		case BOARD_REPLACE_RECORD:
+			s.kind, s.board = .Replace, true
+		case:
+			s.kind = Change_Kind(kind)
+		}
+		if !valid_stamps(s, version) do return nil, {}, false
 		directory := s.kind == .Move_Directory
 		path, ok := decode_path(v[1], directory)
 		dest, valid := decode_path(v[2], directory)
@@ -288,6 +334,7 @@ preflight :: proc(root: string, changes: []Change, l: Journal_Limits) -> string 
 	if !fits_plan(len(changes), l) || l.record < 97 do return "transaction exceeds journal limits"
 	seen := make(map[string]bool, context.temp_allocator)
 	for c in changes {
+		if c.board && (c.kind == .Move || c.kind == .Move_Directory) do return "invalid board change"
 		if c.kind == .Move_Directory {
 			if len(changes) != 1 ||
 			   !relative_file(c.path, true) ||
@@ -310,12 +357,17 @@ preflight :: proc(root: string, changes: []Change, l: Journal_Limits) -> string 
 			if e != nil do return os.error_string(e)
 			{
 				defer close_dir(&dir)
-				state, err := entry_state(&dir, os.base(path), l.source)
+				observed: string
+				state, err := entry_state(
+					&dir,
+					os.base(path),
+					l.source,
+					decision_version = &observed,
+				)
 				if err != nil do return os.error_string(err)
 				if missing {
 					if state != "-" do return fmt.tprintf("occupied destination: %s", path)
-				} else if c.expected == "" ||
-				   !strings.has_prefix(state, fmt.tprintf("%s:", c.expected)) {
+				} else if c.expected == "" || observed != c.expected {
 					return fmt.tprintf("source conflict: %s", path)
 				}
 			}
@@ -445,13 +497,13 @@ commit_prepared :: proc(
 			tree, err = inspect_tree(child(w.root, c.path), l, dir, capture = true)
 			if err == nil && tree.version != c.expected do err = .Invalid_File
 			tx.steps[i] = {
-				c.kind,
-				c.path,
-				c.destination,
-				tree.version,
-				tree.version,
-				fmt.tprintf("%s.%s", tree.backup, tree.image_digest),
-				"-",
+				kind        = c.kind,
+				path        = c.path,
+				destination = c.destination,
+				before      = tree.version,
+				after       = tree.version,
+				backup      = fmt.tprintf("%s.%s", tree.backup, tree.image_digest),
+				restored    = "-",
 			}
 			if err == nil do err = sync_dir(dir)
 		} else {

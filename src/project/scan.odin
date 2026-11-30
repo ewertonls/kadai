@@ -64,12 +64,45 @@ Candidate :: struct {
 	references : []document.Task_Reference,
 }
 
-Inventory :: struct {
-	candidates       : [dynamic]Candidate,
-	complete         : bool,
-	problem          : string,
+// Pass the first inventory's usage to the next scan when reading both kinds
+// of documents in one invocation.
+Scan_Usage :: struct {
 	entries, markdown: int,
 	bytes, nodes     : i64,
+}
+
+Inventory :: struct {
+	candidates : [dynamic]Candidate,
+	complete   : bool,
+	problem    : string,
+	using usage: Scan_Usage,
+}
+
+@(private)
+scan_budget_problem :: proc(limits: Scan_Limits, usage: Scan_Usage) -> string {
+	if !valid_scan_limits(limits) do return "invalid scan limits"
+	if usage.entries > limits.entries do return "filesystem_entries limit exceeded"
+	if usage.markdown > limits.candidates do return "markdown_candidates limit exceeded"
+	if usage.bytes > limits.total_bytes do return "scan_yaml_bytes limit exceeded"
+	if usage.nodes > limits.total_nodes do return "scan_yaml_nodes limit exceeded"
+	return ""
+}
+
+@(private)
+reserved_directory :: proc(path: string) -> bool {
+	name := os.base(path)
+	for reserved in ([]string{".git", ".kadai"}) {
+		if name == reserved do return true
+		if strings.equal_fold(name, reserved) {
+			other, err := storage.physical(
+				storage.child(storage.slash(os.dir(path)), reserved),
+				.Directory,
+			)
+			actual, actual_err := storage.physical(path, .Directory)
+			if err == nil && actual_err == nil && other == actual do return true
+		}
+	}
+	return false
 }
 
 @(private)
@@ -84,17 +117,7 @@ excluded :: proc(
 ) {
 	if dir {
 		path := storage.child(cfg.tasks, relative)
-		name := os.base(relative)
-		if name == ".git" || name == ".kadai" || storage.within(cfg.boards, path) do return true, ""
-		for reserved in ([]string{".git", ".kadai"}) {
-			if strings.equal_fold(name, reserved) {
-				other, err := storage.physical(
-					storage.child(storage.slash(os.dir(path)), reserved),
-					.Directory,
-				)
-				if err == nil && other == path do return true, ""
-			}
-		}
+		if storage.within(cfg.boards, path) || reserved_directory(path) do return true, ""
 	}
 	for p in cfg.exclude {
 		matched, ok := matches(p, relative, dir, budget)
@@ -123,15 +146,15 @@ same_identity :: proc(a, b: os.File_Info) -> bool {
 @(private)
 read_candidate :: proc(
 	cfg: Config,
-	inv: ^Inventory,
+	inv: ^$Inventory_Type,
 	info: os.File_Info,
-	relative: string,
+	directory, relative: string,
 	limits: Scan_Limits,
 	validate_logs: bool,
 ) -> string {
 	inv.markdown += 1
 	if inv.markdown > limits.candidates do return "markdown_candidates limit exceeded"
-	f, err := storage.read_file(storage.child(cfg.tasks, relative))
+	f, err := storage.read_file(storage.child(directory, info.name))
 	if err != nil do return os.error_string(err)
 	defer os.close(f)
 	now, stat_err := storage.file_info(f)
@@ -143,9 +166,10 @@ read_candidate :: proc(
 	if !document.potential_header(string(prefix[:n])) do return ""
 	if now.size > i64(limits.source_bytes) do return "task_source_bytes limit exceeded"
 	if _, seek_err := os.seek(f, 0, .Start); seek_err != nil do return os.error_string(seek_err)
-	source, e := storage.read_bounded(f, limits.source_bytes, context.allocator)
+	source_allocator := context.allocator
+	source, e := storage.read_bounded(f, limits.source_bytes, source_allocator)
 	if e != nil do return os.error_string(e)
-	defer delete(source)
+	defer delete(source, source_allocator)
 	after, after_err := storage.file_info(f)
 	if after_err != nil ||
 	   after.size != now.size ||
@@ -160,10 +184,17 @@ read_candidate :: proc(
 	nodes_left := limits.total_nodes - inv.nodes
 	parse_limits.bytes = max(1, int(min(bytes_left, i64(parse_limits.bytes))))
 	parse_limits.nodes = max(1, int(min(nodes_left, i64(parse_limits.nodes))))
-	doc: document.Task_Document
-	{
-		context.allocator = context.temp_allocator
-		doc = document.decode_task(
+	context.allocator = context.temp_allocator
+	when Inventory_Type == Board_Inventory {
+		doc := document.decode_board(
+			string(source),
+			cfg.vocabulary,
+			limits.source_bytes,
+			parse_limits,
+			relative,
+		)
+	} else {
+		doc := document.decode_task(
 			string(source),
 			cfg.vocabulary,
 			limits.source_bytes,
@@ -177,9 +208,34 @@ read_candidate :: proc(
 	if inv.bytes > limits.total_bytes || doc.boundary_status == .YAML_Document_Too_Large && bytes_left < i64(limits.yaml.bytes) do return "scan_yaml_bytes limit exceeded"
 	if inv.nodes > limits.total_nodes do return "scan_yaml_nodes limit exceeded"
 	if issue != "" || !recognized do return issue
+
+	when Inventory_Type == Board_Inventory {
+		refs, refs_err := document.board_task_references(&doc)
+		if refs_err != nil do return "cannot allocate board task references"
+		candidate := Board_Candidate {
+			path        = relative,
+			status      = doc.status,
+			fields      = doc.fields,
+			diagnostics = doc.diagnostics[:],
+			references  = refs[:],
+		}
+		if _, add_err := append(&inv.candidates, candidate); add_err != nil do return "candidate allocation failed"
+		return ""
+	} else {
+		return record_task(inv, &doc, now, source, validate_logs)
+	}
+}
+
+@(private)
+record_task :: proc(
+	inv: ^Inventory,
+	doc: ^document.Task_Document,
+	info: os.File_Info,
+	source: []byte,
+	validate_logs: bool,
+) -> string {
 	if validate_logs && doc.fields.schema_version.digits == "1" {
-		context.allocator = context.temp_allocator
-		_, log_err := document.parse_log(doc.source, doc.parts.body, relative, collect = false)
+		_, log_err := document.parse_log(doc.source, doc.parts.body, doc.path, collect = false)
 		switch problem in log_err {
 		case yaml.Diagnostic:
 			if _, err := append(&doc.diagnostics, problem); err != nil do return "cannot allocate log diagnostic"
@@ -187,15 +243,15 @@ read_candidate :: proc(
 			return "cannot validate task log"
 		}
 	}
-	id_loc, refs, loc_err := document.reference_locations(&doc)
+	id_loc, refs, loc_err := document.reference_locations(doc)
 	if loc_err != nil do return "cannot allocate reference locations"
 	candidate := Candidate {
-		path        = relative,
+		path        = doc.path,
 		status      = doc.status,
 		fields      = doc.fields,
 		diagnostics = doc.diagnostics[:],
-		info        = now,
-		version     = storage.file_version(now, source),
+		info        = info,
+		version     = storage.file_version(info, source),
 		body_start  = doc.parts.body.start,
 		id_location = id_loc,
 		references  = refs[:],
@@ -209,14 +265,15 @@ read_candidate :: proc(
 @(private)
 walk :: proc(
 	cfg: Config,
-	inv: ^Inventory,
+	inv: ^$Inventory_Type,
 	relative: string,
 	expected: os.File_Info,
 	limits: Scan_Limits,
 	budget: ^Glob_Budget,
 	validate_logs: bool,
 ) -> string {
-	path := cfg.tasks if relative == "" else storage.child(cfg.tasks, relative)
+	root := cfg.boards if Inventory_Type == Board_Inventory else cfg.tasks
+	path := root if relative == "" else storage.child(root, relative)
 	dir, err := storage.open_dir(path)
 	if err != nil do return fmt.tprintf("%s: %s", path, os.error_string(err))
 	defer storage.close_dir(&dir)
@@ -247,13 +304,17 @@ walk :: proc(
 	for fi in entries {
 		rel := fi.name if relative == "" else storage.child(relative, fi.name)
 		if fi.type == .Symlink do continue
-		skip_entry, exclusion_issue := excluded(cfg, rel, fi.type == .Directory, budget)
-		if exclusion_issue != "" do return fmt.tprintf("%s: %s", rel, exclusion_issue)
-		if skip_entry do continue
+		when Inventory_Type == Board_Inventory {
+			if fi.type == .Directory && reserved_directory(storage.child(path, fi.name)) do continue
+		} else {
+			skip_entry, exclusion_issue := excluded(cfg, rel, fi.type == .Directory, budget)
+			if exclusion_issue != "" do return fmt.tprintf("%s: %s", rel, exclusion_issue)
+			if skip_entry do continue
+		}
 		if fi.type == .Directory {
 			if issue := walk(cfg, inv, rel, fi, limits, budget, validate_logs); issue != "" do return issue
 		} else if strings.has_suffix(rel, ".md") && fi.type == .Regular {
-			if issue := read_candidate(cfg, inv, fi, rel, limits, validate_logs); issue != "" do return fmt.tprintf("%s: %s", rel, issue)
+			if issue := read_candidate(cfg, inv, fi, path, rel, limits, validate_logs); issue != "" do return fmt.tprintf("%s: %s", rel, issue)
 		}
 	}
 	return ""
@@ -264,11 +325,14 @@ scan :: proc(
 	limits := DEFAULT_SCAN_LIMITS,
 	shared_budget: ^Glob_Budget = nil,
 	validate_logs := false,
+	prior_usage := Scan_Usage{},
 ) -> (
 	inv: Inventory,
 ) {
 	inv.candidates = make([dynamic]Candidate, context.temp_allocator)
-	if !valid_scan_limits(limits) {inv.problem = "invalid scan limits"; return}
+	inv.usage = prior_usage
+	inv.problem = scan_budget_problem(limits, inv.usage)
+	if inv.problem != "" do return
 	local_budget := Glob_Budget {
 		limit = limits.exclude_match_steps,
 	}

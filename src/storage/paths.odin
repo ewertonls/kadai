@@ -21,6 +21,26 @@ within :: proc(root, path: string) -> bool {
 	return path == root || strings.has_prefix(path, child(root, ""))
 }
 
+// Resolve spelling after a no-follow open. A resolved alias must name the
+// same entry as the handle and the path used to open it.
+opened_path :: proc(f: ^os.File) -> (resolved: string, err: os.Error) {
+	info := file_info(f) or_return
+	when ODIN_OS == .Windows {
+		return slash(info.fullpath), nil
+	} else {
+		actual := physical(info.fullpath, info.type) or_return
+		for path in ([2]string{actual, info.fullpath}) {
+			current := os.lstat(path, context.temp_allocator) or_return
+			if current.type != info.type ||
+			   current.inode != info.inode ||
+			   current.device != info.device {
+				return "", .Invalid_File
+			}
+		}
+		return actual, nil
+	}
+}
+
 valid_path_text :: proc(s: string) -> bool {
 	return s != "" && !strings.contains_rune(s, 0)
 }

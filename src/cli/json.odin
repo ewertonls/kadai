@@ -57,6 +57,8 @@ json_projection :: proc {
 	json_preview,
 	json_prune,
 	json_summary,
+	json_boards,
+	json_board_detail,
 	json_receipt,
 }
 
@@ -101,6 +103,35 @@ json_summary :: proc(task: app.Task_Summary) -> json.Object {
 
 json_receipt :: proc(operation: string) -> json.Object {
 	return {"ok" = true, "operation" = optional_string(operation)}
+}
+
+json_boards :: proc(boards: []app.Board_Summary) -> json.Array {
+	rows := make(json.Array, len(boards))
+	for board, i in boards do rows[i] = json.Object {
+		"path"  = board.path,
+		"title" = board.title,
+	}
+	return rows
+}
+
+json_board_detail :: proc(board: app.Board_Read) -> json.Object {
+	groups := make(json.Array, len(board.groups))
+	for group, i in board.groups {
+		groups[i] = json.Object {
+			"status" = optional_string(group.status),
+			"cards"  = json_tasks(group.cards[:]),
+		}
+	}
+	return {
+		"path" = board.path,
+		"title" = board.title,
+		"schema_version" = i64(1),
+		"columns" = json_strings(board.columns),
+		"tasks" = json_strings(board.tasks),
+		"source" = board.source,
+		"groups" = groups,
+		"unresolved" = json_targets(board.unresolved),
+	}
 }
 
 json_prune :: proc(result: Prune_Result) -> json.Object {
@@ -251,18 +282,22 @@ write_dependency_graph_json :: proc(w: io.Writer, view: app.Dependency_Graph) ->
 	return io.write_byte(w, '\n')
 }
 
-json_dependencies :: proc(view: app.Dependency_View) -> json.Object {
-	refs := make(json.Array, len(view.prerequisites))
-	for ref, i in view.prerequisites {
+json_targets :: proc(targets: []app.Target) -> json.Array {
+	refs := make(json.Array, len(targets))
+	for ref, i in targets {
 		refs[i] = json.Object {
 			"id"         = ref.written_id,
 			"resolution" = TARGET_RESOLUTIONS[ref.status],
 			"candidates" = json_refs(ref.candidates),
 		}
 	}
+	return refs
+}
+
+json_dependencies :: proc(view: app.Dependency_View) -> json.Object {
 	return {
 		"task" = json_task(view.task),
-		"prerequisites" = refs,
+		"prerequisites" = json_targets(view.prerequisites),
 		"dependents" = json_tasks(view.dependents),
 	}
 }

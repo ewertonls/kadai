@@ -29,6 +29,52 @@ source_finding :: proc(d: yaml.Diagnostic, id := "") -> Finding {
 }
 
 @(private)
+board_findings :: proc(r: ^Validation, view: ^Collection) -> (err: runtime.Allocator_Error) {
+	boards := project.scan_boards(view.config, view.limits, prior_usage = view.index.usage)
+	root := strings.trim_prefix(view.config.boards, storage.child(view.config.tasks, ""))
+	if !boards.complete {
+		r.scan_complete = false
+		_ = append(
+			&r.findings,
+			Finding{code = "board_scan_incomplete", path = root, message = boards.problem},
+		) or_return
+	}
+	for board in boards.candidates {
+		path := storage.child(root, board.path)
+		for d in board.diagnostics {
+			f := source_finding(d)
+			f.path = path
+			_ = append(&r.findings, f) or_return
+		}
+		for ref in board.references {
+			target, ok := resolve_reference(&view.index, ref.id)
+			if !ok do return .Out_Of_Memory
+			f := Finding {
+				path      = path,
+				field     = ref.field,
+				target_id = ref.id,
+				location  = ref.location,
+				related   = target.candidates,
+			}
+			switch target.status {
+			case .Resolved:
+				continue
+			case .Missing:
+				f.code, f.message = "missing_board_task", "Target is missing from this collection."
+			case .Ambiguous:
+				f.code, f.message = "ambiguous_board_task", "Target ID is ambiguous."
+			case .Unsupported:
+				f.code, f.message = "unsupported_board_task", "Target uses an unsupported schema."
+			case .Invalid:
+				f.code, f.message = "invalid_board_task", "Target is schema-invalid."
+			}
+			_ = append(&r.findings, f) or_return
+		}
+	}
+	return
+}
+
+@(private)
 state_findings :: proc(
 	report: ^Validation,
 	root, area: string,
@@ -113,6 +159,7 @@ collect_validation :: proc(
 				Finding{code = "graph_incomplete", message = problem},
 			) or_return
 		} else {_ = append(&r.findings, ..findings[:]) or_return}
+		board_findings(r, &view) or_return
 	} else {
 		_ = append(
 			&r.findings,

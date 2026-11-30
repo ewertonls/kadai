@@ -41,7 +41,7 @@ hex_digest :: proc(value: string) -> bool {
 snapshot_difference :: proc(expected, actual: string) -> string {
 	if actual == "-" do return "Recovery image is missing."
 	if expected == "-" do return "Found an unexpected recovery image."
-	// Both stamps contain device.inode.content:metadata.
+	// Both stamps contain volume.inode.content:metadata.
 	expected_payload, actual_payload := payload_signature(expected), payload_signature(actual)
 	expected_id := expected[:len(expected) - len(expected_payload)]
 	actual_id := actual[:len(actual) - len(actual_payload)]

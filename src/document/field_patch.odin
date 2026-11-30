@@ -5,7 +5,7 @@ import "kadai:task"
 import "kadai:yaml"
 
 @(private)
-take_diagnostic :: proc(doc: ^Task_Document, index: int) -> yaml.Diagnostic {
+take_diagnostic :: proc(doc: ^Markdown_Document, index: int) -> yaml.Diagnostic {
 	d := doc.diagnostics[index]
 	doc.diagnostics[index] = {}
 	return d
@@ -35,9 +35,9 @@ same_yaml_value :: proc(a, b: ^yaml.Node) -> bool {
 }
 
 @(private)
-unrelated_fields_match :: proc(before, after: ^Task_Document, name: string) -> bool {
+unrelated_yaml_fields_match :: proc(before, after: ^yaml.Node, name: string) -> bool {
 	// Skip the target on either side. All other key/value pairs must match in order.
-	a, b := before.root.entries[:], after.root.entries[:]
+	a, b := before.entries[:], after.entries[:]
 	for len(a) != 0 || len(b) != 0 {
 		if len(a) != 0 && a[0].key.text == name {
 			a = a[1:]
@@ -55,6 +55,12 @@ unrelated_fields_match :: proc(before, after: ^Task_Document, name: string) -> b
 		}
 		a, b = a[1:], b[1:]
 	}
+	return true
+}
+
+@(private)
+unrelated_fields_match :: proc(before, after: ^Task_Document, name: string) -> bool {
+	if !unrelated_yaml_fields_match(&before.root, &after.root, name) do return false
 	i := 0
 	for issue in before.field_errors {
 		if issue.field == name {
@@ -75,7 +81,7 @@ check_patch_target :: proc(
 	loc: yaml.Location,
 ) -> Header_Edit_Error {
 	path := before.path
-	if before.status == .Non_Task {
+	if before.status == .Unrecognized {
 		return(
 			yaml.diagnostic(
 				path,

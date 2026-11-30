@@ -35,18 +35,41 @@ reference_locations :: proc(
 			},
 		) or_return
 	}
-	if seq := yaml.lookup(&doc.root, "depends_on"); seq != nil && seq.kind == .Sequence {
+	sequence_references(doc, "depends_on", &refs) or_return
+	return
+}
+
+@(private)
+sequence_references :: proc(
+	doc: ^Markdown_Document,
+	field: string,
+	refs: ^[dynamic]Task_Reference,
+) -> (
+	err: runtime.Allocator_Error,
+) {
+	if seq := yaml.lookup(&doc.root, field); seq != nil && seq.kind == .Sequence {
 		for &node in seq.items {
 			if node.kind == .Null || node.kind == .Mapping || node.kind == .Sequence || !task.valid_id(node.text) do continue
 			_ = append(
-				&refs,
+				refs,
 				Task_Reference {
-					"depends_on",
+					field,
 					node.text,
 					markdown_location(doc.parts.header, node.location),
 				},
 			) or_return
 		}
 	}
+	return
+}
+
+board_task_references :: proc(
+	doc: ^Board_Document,
+) -> (
+	refs: [dynamic]Task_Reference,
+	err: runtime.Allocator_Error,
+) {
+	context.allocator = context.temp_allocator
+	if doc.fields.schema_version.digits == "1" do sequence_references(doc, "tasks", &refs) or_return
 	return
 }

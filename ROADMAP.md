@@ -157,14 +157,14 @@
 
 **Depends on:** Phase 6. **Done when:** Multiple boards can select, order, and display task IDs; removing a card never deletes its task.
 
-- [ ] **KAD-056** Finalize the board document schema. _Acceptance:_ Define board identity, column-to-status mapping, membership list, and order as Markdown frontmatter.
-- [ ] **KAD-057** Add board file discovery. _Acceptance:_ Find boards beneath the effective task root in the configurable board subtree without mistaking them for tasks.
-- [ ] **KAD-058** Create, list, show, and remove boards. _Acceptance:_ Manage board Markdown files through dedicated CLI commands.
-- [ ] **KAD-059** Add and remove board membership. _Acceptance:_ Reference tasks by stable ID; reject duplicates without editing the task's own metadata.
-- [ ] **KAD-060** Group and order cards. _Acceptance:_ Render cards by current task status and persist manual card order in the board file.
-- [ ] **KAD-061** Move cards between status columns. _Acceptance:_ Update the task's `status` in its Markdown file, not a duplicated status in the board.
-- [ ] **KAD-062** Validate board references. _Acceptance:_ Detect missing task IDs, unknown status columns, and malformed board definitions.
-- [ ] **KAD-063** Test multi-board consistency. _Acceptance:_ Verify that manual task edits update every board's view and board removal never deletes a task.
+- [x] **KAD-056** Specify the board document. _Specification:_ [Board document v1 and acceptance examples](docs/specs/KAD-056-board-document-v1.md).
+- [x] **KAD-057** Add board file discovery. _Acceptance:_ Discover `kadai: board` Markdown documents beneath the effective `boards.root` according to KAD-056, identify them by their board-root-relative paths, and keep the board subtree excluded from task discovery. _Implementation:_ [Board inventory](src/project/board_scan.odin).
+- [x] **KAD-058** Create, list, show, and remove boards. _Acceptance:_ Manage boards through dedicated CLI commands. Verify that board creation and removal use the collection writer and can be recovered at the recorded path with board-specific eligibility checks. _Reference:_ [Board commands](docs/development/cli.md#managing-boards).
+- [x] **KAD-059** Add and remove board membership. _Acceptance:_ Reference tasks by stable ID; reject duplicates without editing the task's own metadata. _Reference:_ [Board cards](docs/development/cli.md#board-cards).
+- [x] **KAD-060** Group and order cards. _Acceptance:_ Render cards by current task status and persist manual card order in the board file. _Reference:_ [Board display and card order](docs/development/cli.md#managing-boards).
+- [x] **KAD-061** Move cards between status columns. _Acceptance:_ Write the exact column status to the task file using the normal transition rules and preserve the board's `tasks` order. _Reference:_ [Board cards](docs/development/cli.md#board-cards).
+- [x] **KAD-062** Validate board references. _Acceptance:_ Detect missing task IDs, unknown status columns, and malformed board definitions. _Reference:_ [Validation output](docs/development/cli.md#validation-output).
+- [x] **KAD-063** Test multi-board consistency. _Acceptance:_ Verify that manual task edits update every board's view, and removing a card or a board preserves the task files and membership in other boards. _Test:_ [CLI board tests](src/cli/board_test.odin).
 
 ### 8. Agent workflows and CLI ergonomics
 
@@ -224,7 +224,6 @@ This schedule is a planning target, not a promised delivery. Manual boards begin
 
 - **ID generation:** KAD-002 fixes collection-local case-insensitive sequential IDs with optional prefix and durable used-ID history; KAD-004 owns the record format, post-merge repair, filenames and collision details.
 - **YAML patch scope:** Specify readable-but-uneditable YAML constructs, parser resource limits, v1 deadline grammar and lossless JSON numeric handoff.
-- **Board columns:** In v0.2, column status mappings must be unambiguous; custom workflow rules can come later.
 
 ## Future ideas, not scheduled
 

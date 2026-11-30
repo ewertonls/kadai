@@ -6,9 +6,10 @@ import "core:slice"
 import "core:strings"
 
 Tree_Entry :: struct {
-	path           : string, // Relative to the moved directory. Empty identifies the directory itself.
-	directory      : bool,
-	version, backup: string,
+	path            : string, // Relative to the moved directory. Empty identifies the directory itself.
+	directory       : bool,
+	version, backup : string,
+	decision_version: string, // File version used by the task scan during planning.
 }
 Tree       :: struct {
 	entries                      : [dynamic]Tree_Entry,
@@ -53,10 +54,11 @@ sample_tree :: proc(r: ^Tree_Read, tree: ^Tree, relative: string) -> (err: os.Er
 	if relative == "" do r.device = info.device
 	if info.device != r.device || info.inode == 0 do return .Unsupported
 	sig := directory_metadata(dir.file, r.version) or_return
+	identity := journal_identity(dir.file, info, r.version) or_return
 	if len(tree.entries) >= r.limits.entries do return .Short_Buffer
 	_ = append(
 		&tree.entries,
-		Tree_Entry{relative, true, fmt.tprintf("%d.%d:%s", info.device, info.inode, sig), "-"},
+		Tree_Entry{relative, true, fmt.tprintf("%s:%s", identity, sig), "-", ""},
 	) or_return
 	it := os.read_directory_iterator_create(dir.file)
 	defer os.read_directory_iterator_destroy(&it)
@@ -79,7 +81,8 @@ sample_tree :: proc(r: ^Tree_Read, tree: ^Tree, relative: string) -> (err: os.Er
 			if actual.device != r.device || actual.inode != fi.inode || actual.size < 0 do return .Invalid_File
 			if actual.size > r.budget^ do return .Short_Buffer
 			r.budget^ -= actual.size
-			version := state(f, r.limits.source, r.version) or_return
+			decision_version: string
+			version := state(f, r.limits.source, r.version, &decision_version) or_return
 			backup := "-"
 			if r.images != nil {
 				key := tree_image_name(sub)
@@ -105,7 +108,10 @@ sample_tree :: proc(r: ^Tree_Read, tree: ^Tree, relative: string) -> (err: os.Er
 				}
 				if payload_signature(version) != payload_signature(backup) do return .Invalid_File
 			}
-			_ = append(&tree.entries, Tree_Entry{sub, false, version, backup}) or_return
+			_ = append(
+				&tree.entries,
+				Tree_Entry{sub, false, version, backup, decision_version},
+			) or_return
 		}
 	}
 	_ = os.read_directory_iterator_error(&it) or_return

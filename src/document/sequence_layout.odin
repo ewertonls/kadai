@@ -24,6 +24,17 @@ null_item_splice :: proc(header: string, node: ^yaml.Node) -> (Item_Splice, bool
 }
 
 @(private)
+single_line_flow_sequence :: proc(header: string, node: ^yaml.Node) -> bool {
+	raw := header[node.span.start:node.span.end]
+	return(
+		len(raw) >= 2 &&
+		raw[0] == '[' &&
+		raw[len(raw) - 1] == ']' &&
+		!strings.contains_any(raw, "\r\n") \
+	)
+}
+
+@(private)
 flow_item_splice :: proc(
 	header: string,
 	node: ^yaml.Node,
@@ -32,13 +43,7 @@ flow_item_splice :: proc(
 	splice: Item_Splice,
 	ok: bool,
 ) {
-	raw := header[node.span.start:node.span.end]
-	if len(raw) < 2 ||
-	   raw[0] != '[' ||
-	   raw[len(raw) - 1] != ']' ||
-	   strings.contains_any(raw, "\r\n") {
-		return {}, false
-	}
+	if !single_line_flow_sequence(header, node) do return {}, false
 	items := node.items[:]
 	if len(items) == 0 {
 		pos := node.span.start + 1
@@ -81,17 +86,7 @@ flow_item_splice :: proc(
 }
 
 @(private)
-block_item_splice :: proc(
-	header: string,
-	node: ^yaml.Node,
-	index, root_indent: int,
-) -> (
-	splice: Item_Splice,
-	ok: bool,
-) {
-	items := node.items[:]
-	adding := index == len(items)
-	item := &items[min(index, len(items) - 1)]
+block_item_line :: proc(header: string, item: ^yaml.Node) -> (Byte_Range, bool) {
 	token := item.span
 	if !single_line_token(item, header[token.start:token.end]) {
 		return {}, false
@@ -106,24 +101,41 @@ block_item_splice :: proc(
 	if lf < 0 {
 		return {}, false
 	}
-	end := token.end + lf + 1
-	tail := strings.trim(header[token.end:end - 1], " \t\r")
+	return {start, token.end + lf + 1}, true
+}
+
+@(private)
+block_item_splice :: proc(
+	header: string,
+	node: ^yaml.Node,
+	index, root_indent: int,
+) -> (
+	splice: Item_Splice,
+	ok: bool,
+) {
+	items := node.items[:]
+	adding := index == len(items)
+	item := &items[min(index, len(items) - 1)]
+	line, located := block_item_line(header, item)
+	if !located do return {}, false
+	token := item.span
+	prefix := header[line.start:token.start]
+	tail := strings.trim(header[token.end:line.end - 1], " \t\r")
 	if adding {
-		point := Byte_Range{end, end}
+		point := Byte_Range{line.end, line.end}
 		if (tail != "" && !strings.has_prefix(tail, "#")) || adjacent_comment(header, point) {
 			return {}, false
 		}
 		return {span = point, prefix = prefix}, true
 	}
-	line := Byte_Range{start, end}
 	if tail != "" || adjacent_comment(header, line) {
 		return {}, false
 	}
 	if len(items) == 1 {
 		// A flow value on its own line must be indented beneath the key.
-		indent := len(prefix) - len(dash)
+		indent := len(prefix) - len(strings.trim_left(prefix, " "))
 		empty := "  []" if indent == root_indent else "[]"
-		return {span = {start + indent, token.end}, prefix = empty}, true
+		return {span = {line.start + indent, token.end}, prefix = empty}, true
 	}
 	return {span = line}, true
 }
